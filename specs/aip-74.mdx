@@ -51,7 +51,7 @@ from it; until then a field may change.
 
 **Weight rule.** A field is in this AIP only if at least two real products need
 it; everything else is `metadata.<vendor>` or an `x-<vendor>:<name>` strategy.
-The normative rules fit in 40 MUST (§Rules, §Rates and anchor currency and §Usage and spend).
+The normative rules are numbered 1 to 52 (§Rules, §Rates and anchor currency, §Usage and spend, §Payment providers); where a rule says MUST, SHOULD or MAY the word is the requirement level, and any other rule states what a conforming implementation does.
 
 ## Motivation
 
@@ -118,6 +118,7 @@ conversions:                          # every crossing between assets
 offers:                               # AIP-55 product/v1, extended by annex B
   - id: <id>
     price: <AIP-55 price>             # model: one-time | prepaid-pool | subscription | x-<vendor>:<name>; a buyer-chosen amount has minMinor / maxMinor, each optional (absent: unbounded)
+    discounts: allow | refuse         # optional; whether a payment may carry a discount (coupon, promotion code); absent = refuse (rule 41)
     convert: <conversion-id>          # prepaid-pool only: the conversion the payment runs
     includes:                         # one-time (given once) and subscription (given per period)
       - { feature: <id> }                                      # boolean
@@ -126,6 +127,7 @@ offers:                               # AIP-55 product/v1, extended by annex B
       anchor: payment | calendar
       grace: <ISO 8601 duration>      #   past_due window after a failed renewal; absent = no grace
       onUpgrade: none | prorate
+      trial: <ISO 8601 duration>      #   a free first period; absent = a zero payment is refused (rule 42)
     rail: { <rail-id>: { lookupKey: <string> } }   # optional, existing provider ids to keep
 
 grants:                               # free credits (no payment)
@@ -139,7 +141,7 @@ grants:                               # free credits (no payment)
     key: <suffix template>            #   must contain {account}; {period} for cron / calendar
 
 rails:
-  - id: <rail-id>                     # unique in the file; stripe | autumn | lemonsqueezy | <vendor>
+  - id: <rail-id>                     # unique in the file; stripe | autumn | lemonsqueezy | <vendor> (only stripe is implemented)
     provider: <provider-kind>         # optional: the SettlementProvider kind, default = id (two accounts of one provider = two entries, two ids)
     productTag: <string>
     env: { secretKey: <ENV_NAME>, webhookSecret: <ENV_NAME>, mode: <ENV_NAME> }   # names only; defaults in §Adapters
@@ -184,10 +186,12 @@ asset declared in the file MUST be empty (rule 21).
 
 ```
 rail event (e.g. Stripe invoice paid)
-  │  verifyWebhook -> PaymentFact { movement, offerId, owner, amountMinor, taxMinor, currency }
+  │  verifyWebhook -> PaymentFact { movement, offerId, owner, amountMinor, taxMinor, currency, ... }
   ▼
-1. CHECK     offer exists and is enabled; currency matches; amount matches the price
-             (fixed price: equal; buyer-chosen amount: within min..max)
+1. CHECK     the rail did not mark the fact `unsupported`; offer exists and is enabled;
+             currency matches; amount matches the price (fixed price: equal; buyer-chosen
+             amount: within min..max), net of a tax added on top and plus an allowed discount;
+             a zero amount only opens a trial (rules 41, 42)
   ▼
 2. FACT      mint <amount> of the fiat asset, cause = movement
   ▼
@@ -200,7 +204,16 @@ rail event (e.g. Stripe invoice paid)
              same period, carries cause = movement
 ```
 
+The replay is decided on the **effect**, not on the fiat mint (rule 43).
+
 ### Rules (normative)
+
+Rule groups, in the order of the file: 1-25 in this section (payment, refunds and
+disputes, conversions, grants and subscriptions, accounts, manifest); 41-49
+continue this section (payment facts as rails bill them, reclaim, subscription
+and out-of-order facts); 50-52 in §Payment providers; 26-28 in §Rates and anchor
+currency; 29-40 in §Usage and spend. The numbers are stable: they are cited by
+the conformance suites.
 
 Payment
 
@@ -225,9 +238,9 @@ Refunds and disputes
    account never goes below zero for it.
 7. A refund or dispute of a subscription payment **closes the period**: no
    include of that period is given after it, even if scheduled (yearly plans).
-8. A dispute (`stripe:du_...`) freezes spending on the payer account until it is
-   resolved; on win, the freeze lifts; on loss, rule 6 applies with refunded
-   share = 1.
+8. A dispute (`stripe:du_...`) freezes spending until it is resolved; on win,
+   the freeze lifts; on loss, rule 6 applies. What is frozen and reclaimed is the
+   share the disputed amount stands for (rule 47).
 
 Conversions
 
@@ -284,6 +297,80 @@ Manifest
     environment variables is missing.
 25. A host MUST refuse to sell an offer whose model it does not know.
 
+Payment facts as rails bill them (rules 41 to 49 continue the numbering after rule 40; they sit here with the payment rules they refine)
+
+41. A payment fact states whether the tax is `inclusive` (default: the price
+    holds the tax, `amountMinor` equals the price) or `exclusive` (added on top:
+    `amountMinor − taxMinor` equals the price), and may carry a `discountMinor`
+    (default 0). The check compares the price with `amountMinor − (exclusive ?
+    taxMinor : 0) + discountMinor`. A discount greater than 0 is accepted only on
+    an offer with `discounts: allow`, otherwise the payment is refused and owed
+    back (rule 4). Proration is not accepted: a payment that is not the price is
+    refused.
+42. A payment of amount 0 and discount 0 is accepted only on a `subscription`
+    offer with `subscription.trial`: it opens a trial period of that length, with
+    the offer's features and includes, from the payment; the first paid period
+    continues it. Anywhere else it is refused. A payment of amount 0 whose discount
+    brings it to the full price (a 100 % coupon on an offer with `discounts:
+    allow`) is not a trial: it is a payment of the full price, with its full
+    effect, and a zero-amount fiat lot is minted. The core does not limit how many
+    trials an owner opens: each movement opens one, and limiting them is the rail's
+    concern.
+43. A replay is decided on the effect. A payment refused and owed because its
+    first fact was incomplete (offer missing, say) is completed once by a valid
+    fact of the same movement, same amount and same currency, and the journal is
+    then the one the complete fact alone would have written. A fact of the same
+    movement with another amount or currency, for the account its owner keys name,
+    writes nothing and is returned as a **conflict**, with both versions, for an
+    alert. A fact of the same movement naming another owner is not detected by
+    the reference implementation (open question: it should be a conflict).
+44. A rail that cannot tie a payment to one offer and one payer (an invoice
+    settled by several payments, say) marks the fact `unsupported` with a reason.
+    The core refuses it: the money is minted alone, listed as owed (rule 4), and
+    no credit is given.
+    A fact whose owner keys (rule 20) are incomplete has no account to land on:
+    the core writes nothing and returns the refusal with the amount owed, and the
+    host MUST record that debt itself. A subscription fact (rule 48) with an
+    incomplete owner is refused the same way, but it moves no money: the result
+    carries the refusal and no amount.
+
+Reclaim, refunds and disputes, refined
+
+45. The refunded share of a payment is **cumulative**: every refund and every
+    lost dispute of one payment adds its amount, capped at the amount paid, and
+    credits are reclaimed for the slice each one adds (rule 6). A subscription
+    period closes (rule 7) only once the share reaches the whole payment. A
+    refund fact is emitted by a rail once the refund has succeeded, never at its
+    creation, and states this refund alone, never a cumulative amount.
+46. A refund that has succeeded and then fails or is canceled is a
+    `refund_reversed` fact: the credits it took are given back (same partitions
+    and expiries) and the share is lowered. The period reopens only if it was closed
+    for a refund or a dispute and the share is back under the whole payment. A
+    reversal received before its refund is recorded, and the refund that arrives
+    after it takes nothing.
+47. A dispute fact carries its amount and currency. `opened` freezes the credits
+    that amount stands for (this refines rule 8: not the whole account), `lost`
+    reclaims that share, `won` after `lost` gives the credits back and reopens
+    the period. Several disputes of one payment are handled each by its own
+    movement. An inquiry that moves no money is not a dispute: a rail emits no
+    fact for it. The freeze covers the credits of that payment first, then the
+    other live credits of the account; it rounds up where a reclaim rounds down;
+    a dispute in another currency than the payment's is taken as the whole
+    payment.
+48. Subscription facts. A failed renewal (`renewal_failed`, offer and owner) opens
+    `past_due` as in rule 17. A subscription that ended at the rail
+    (`subscription_ended`, reason `canceled` or `unpaid`) closes every open period
+    (`active` or `past_due`) of that offer and owner at that date; the includes
+    already given stay. A failed renewal acts on an `active` period only; on one
+    already `past_due` it is a replay. With no open period the fact is a no-op and
+    writes nothing.
+49. Rails deliver out of order. A refund, a refund reversal or a dispute that
+    names a payment the host does not know yet is **kept** when the host can keep
+    it, and applied, in the order of the facts' dates, right after the payment is
+    applied; a fact dated before its payment takes effect when the payment lands.
+    A host that cannot keep facts answers `unknown_payment`, writes nothing, and
+    keeps and replays them itself.
+
 ### Offer types
 
 | `price.model` | What a payment does | Real cases |
@@ -312,35 +399,131 @@ under the rail id. This is not AIP-55's `BillingRail`, which stays the
 projection config carried on a product.
 
 - **Projection** `to<Rail><Object>(offer) → { artifact, degradations }`, e.g.
-  `toStripeCatalog`, `toAutumnPlan`. AIP-52 rules: the manifest wins; what the
+  `toStripeCatalog` (implemented), `toAutumnPlan` (not implemented). AIP-52 rules: the manifest wins; what the
   provider cannot express is a named degradation (Stripe: `includes`,
   `rollover`); no credentials; the offer id is written into the provider object
   (Stripe `lookup_key` unless `rail.stripe.lookupKey` keeps an existing one,
   plus `metadata.agentproto_offer`; Autumn plan id); the offer is not mutated.
 - **`SettlementProvider`**: implements the AIP-49 `SettlementPort` (`charge`,
   `pay`) and adds what a payment path needs. It declares its environment
-  variables like a driver (`auth.state.env`).
+  variables like a driver (`auth.state.env`) and its capabilities.
 
   ```ts
   interface SettlementProvider extends SettlementPort {
     readonly id: string                                   // the rail id
-    verifyWebhook(raw: { body: string; headers: Record<string, string> }): Promise<PaymentFact>
-    refund?(movement: string, amountMinor: number): Promise<SettlementResult>
-    syncCatalog?(projection: unknown): Promise<void>
+    readonly name: string
+    readonly env: { secretKey: string; webhookSecret: string; mode: string }   // names only
+    readonly capabilities: SettlementCapabilities          // required
+    verifyWebhook(raw: { body: string; headers: Record<string, string> }): Promise<RailFact | null>
+    refund?(movement: string, amountMinor: number, ref: string): Promise<SettlementResult>
+    check?(): Promise<{ ok: boolean; reason?: string }>
+    createCheckout?(req: CheckoutRequest): Promise<CheckoutOutcome>
+    createPortalSession?(req: PortalRequest): Promise<{ url: string }>
+    syncCatalog?(manifest: BillingManifest, opts?: { dryRun?: boolean }): Promise<CatalogSyncReport>
   }
+  type RailFact = PaymentFact | RefundFact | RefundReversedFact | DisputeFact
+                | RenewalFailedFact | SubscriptionEndedFact
   ```
 
-  `refund` and `syncCatalog` are optional. A provider that cannot do one of them
-  (no refund API, no catalog) omits it; a host MUST check for the method before
-  calling it and MUST NOT sell an offer whose refund path it cannot run.
+  `BillingManifest` is the parsed manifest handle of rule 21 (offers, conversions,
+  rails, payer, derived tables); `SettlementResult` is the AIP-49 result of a
+  settlement call, `{ ok: true, ... } | { ok: false, error }`. The shapes a
+  provider exchanges with the core (fields marked `?` are optional):
+
+  ```ts
+  // every fact: { type, movement, rail }, plus
+  PaymentFact:          { offerId, owner: Record<string,string>, amountMinor, taxMinor,
+                          taxBehavior?: "inclusive" | "exclusive", discountMinor?,
+                          currency, paidAt, unsupported?: string }
+  RefundFact:           { paymentMovement, amountMinor, at }       // this refund alone
+  RefundReversedFact:   { paymentMovement, amountMinor, at }
+  DisputeFact:          { paymentMovement, status: "opened" | "won" | "lost",
+                          amountMinor, currency, at }
+  RenewalFailedFact:    { offerId, owner, at }
+  SubscriptionEndedFact:{ offerId, owner, reason: "canceled" | "unpaid", at }
+
+  CheckoutRequest:  { offerId, owner, accountId, successUrl, cancelUrl, quantity?,
+                      amountMinor?, currency?, payer?: { ref?, email? } }
+  CheckoutOutcome:  { outcome: "redirect", url, ref } | { outcome: "charged", ref, invoiceRef }
+                  | { outcome: "invoice_sent", ref, invoiceRef } | { outcome: "no_payment", ref }
+  PortalRequest:    { owner, accountId, returnUrl, payer? }
+  CatalogSyncReport:{ created: string[], updated: string[], unchanged: string[],
+                      degradations: { offerId, field, reason }[] }
+  ```
+
+
+  `verifyWebhook` throws on any event it cannot trust or read (a wrong or stale
+  signature, a body that does not parse, a malformed event, an event of the other
+  mode or of another API version; rule 1) and returns `null` for an event about no money movement. Every fact
+  names its `movement` (rule 2) and its `rail`. `refund`, `check`,
+  `createCheckout`, `createPortalSession` and `syncCatalog` are optional; a
+  provider that cannot do one omits it, and a host MUST check for the method
+  before calling it.
+
 - **Environment variable names**: default `<RAIL>_SECRET_KEY`,
   `<RAIL>_WEBHOOK_SECRET`, `<RAIL>_MODE` (`test` | `live`, default `test`; a
   `live` rail refuses a test key and the reverse), with the provider's own SDK
   names where they exist (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
-  `AUTUMN_SECRET_KEY`, `AUTUMN_WEBHOOK_SECRET`). `rails[].env` overrides a name
+  `AUTUMN_SECRET_KEY`, `AUTUMN_WEBHOOK_SECRET`, for an adapter not yet implemented). `rails[].env` overrides a name
   when one process hosts two accounts of one rail.
 - An adapter for a provider nobody uses yet is legitimate: projection only,
   tested, unwired.
+
+### Payment providers (normative)
+
+**Capabilities.** A provider declares what its rail can do, honestly: a flag is
+`true` only when the matching method exists and works.
+
+| Flag | Meaning |
+|---|---|
+| `oneTimePayments`, `buyerAmount`, `subscriptions`, `trials`, `discounts` | the offer kinds and options the rail serves (`amountMinor: buyer`, `subscription.trial`, `discounts: allow`) |
+| `moneyFacts` | `self`, `delegated` (with `moneyFactsFrom`: the provider that emits them and runs the refunds) or `none` |
+| `refunds` | `none`, `full` or `partial` |
+| `refundReversals`, `disputes` | emits `refund_reversed` and `dispute` facts with their amount |
+| `checkout`, `portal`, `catalogSync` | the matching optional method exists |
+| `offSessionCharge`, `payouts` | `charge()` takes money without the payer present; `pay()` sends money out |
+| `taxReported` | `taxMinor` of its facts is the tax the rail computed |
+| `balanceAuthority` | `journal` (AIP-49) or `provider` |
+| `remoteHolds` | the provider holds credits on its own side |
+
+50. **Start-up check.** A host refuses to start when the manifest sells an offer
+    its rail cannot serve, naming the rail and, for an offer the rail does not serve, the offer and the flag: a
+    `subscription` offer needs `subscriptions`, `subscription.trial` needs
+    `trials`, `amountMinor: buyer` needs `buyerAmount`, `discounts: allow` needs
+    `discounts`, any other model needs `oneTimePayments`. A rail with no
+    provider, or a provider with no capabilities, is refused. A vendor model
+    (`x-<vendor>:<name>`) needs nothing the core knows. The rails an offer is
+    sold on are the rail of its conversion for `prepaid-pool`, every declared
+    rail otherwise.
+51. **Refund path.** A host MUST NOT sell an offer whose refund path it cannot
+    run: with `refunds: none`, the provider's `moneyFacts` MUST be `delegated`
+    to a provider of the host whose `refunds` is not `none`. As in rule 50,
+    an offer with a vendor model (`x-<vendor>:<name>`) is outside this check: the
+    core cannot know its refund path, so the host that sells it answers for it.
+52. **Checkout and portal write nothing.** `createCheckout` answers one of
+    `redirect` (the payer goes to a URL), `charged` (taken at once with a saved
+    method), `invoice_sent` or `no_payment` (a trial, a zero total); the money
+    arrives by the verified webhook only (rule 1). Return URLs are checked
+    against an allow list of origins (scheme, host, port; a relative URL, a
+    non-http(s) scheme, embedded credentials or an empty list are refused)
+    before any call to the rail. The server-side owner keys (rule 20) and the
+    offer id travel with the checkout and come back in its payment fact; a
+    missing owner key is refused before any call.
+
+**Catalog sync.** `syncCatalog(manifest, { dryRun })` projects the offers onto
+the rail's catalog and returns a report: `created`, `updated`, `unchanged`
+offer ids, and `degradations` (offer id, manifest field, reason: what the rail
+cannot carry, never dropped in silence). It never deletes at the rail, a second
+run creates nothing, and a dry run only reads.
+
+**Refund idempotency.** `refund(movement, amountMinor, ref)` takes the caller's
+reference of the refund, used as the idempotency key at the rail: two refunds of
+the same amount on one payment carry two references and are two refunds, the
+same reference twice is one.
+
+**Secrets and mode.** No secret appears in an error, a string conversion, a JSON
+dump or a registry listing. A provider built with a key of the other mode fails
+`check()`, and an event of the other mode throws.
 
 ### Rates and anchor currency (normative)
 
@@ -486,13 +669,15 @@ against the host's real stores through `{ stores, clock, rails, manifest }`:
 | Suite | Rules | Key cases |
 |---|---|---|
 | BILL-PARSE | 21-23 | each rejection; the four reference examples parse |
-| BILL-PAY | 1-5 | two Stripe events for one movement write once; a falsified amount or currency is refused and owed back; trace query |
-| BILL-REFUND | 6-8 | partial refund after spending; bonus never reclaimed; refund of a yearly plan at month 2, clock + 12 months, zero include given; dispute freezes |
+| BILL-PAY | 1-5, 41-44 | two Stripe events for one movement write once; a falsified amount or currency is refused and owed back; trace query; exclusive tax, allowed and refused discount, trial; an incomplete then a complete fact; a conflicting fact is returned, not written |
+| BILL-REFUND | 6-8, 45-49 | partial refund after spending; bonus never reclaimed; refund of a yearly plan at month 2, clock + 12 months, zero include given; dispute freezes the disputed share; two partial refunds add up; a reversed refund gives back; a refund received before its payment is kept and applied after it |
 | BILL-CONV | 9-14 | a `capMinor` becomes the edge `cap` (and is applied by the host until AIP-49 enforces it); a bonus tag appears in `excludes`; 200 USD cents at 100 credits per USD = 20 000 credit hundredths; 200 EUR cents at fx 1.18 = 23 600; a fiat conversion declaring its own ratio is rejected; points (decimals 0) to credits (decimals 2); net vs gross; disabled edge in the arbitrage check |
 | BILL-INCL | 15-18 | two weekly grants both land; rollover none / unbounded; past_due then close; upgrade |
 | BILL-PAYER | 19-20 | 4-level tree, no cascade, corrupted chain |
 | BILL-USE | 29-40 | 1 USD of cost at margin 2 at 100 credits per USD = 20 000 minor; 1 EUR at fx 1.18 = 11 800 at margin 1; `at-cost` ignores `defaults.margin`; an unpriced event is refused; a replayed key writes once; a rule cannot raise an amount; a rule that throws refuses; a spend stops at the floor of a lot; a rule gets a frozen snapshot; a category under its declared `marginFloor` fails. The invariants (rules 36-39) ship as an exported contract suite that a host runs in its own CI at every bump of the implementation |
-| BILL-RAIL | 24 + adapters | projection lists its degradations; offer id round-trips; replayed or reordered webhook; missing env stops startup |
+| SET | 1-5, 20, 41-52 | `settlementProviderContractCases`, run by every provider package in its CI against its own `SettlementProvider`, with a factory of signed requests in the rail's vocabulary. SET-1 wrong signature (rule 1); SET-2 an event about no money gives no fact; SET-3 same event twice (rule 2); SET-5 a refund before its payment (rule 49); SET-5-SUB a renewal failure or an end before the period (rule 48); SET-6 capabilities honest (rule 50); SET-7 an offer the rail does not serve refuses to start (rule 50; it tests the `subscriptions` flag, not the refund path of rule 51); SET-8 no secret leaks; SET-9 mode; SET-10 return URLs (rule 52); SET-11 catalog sync idempotent; SET-12 owner keys of a checkout (rules 20, 52); SET-13 incomplete then complete event (rule 43); SET-21 refund lifecycle (rules 45, 46); SET-22 disputes (rule 47). Ids 4 and 14-20 are not defined. SET-1, 2, 3, 6, 7, 8, 9 and 13 apply to every provider and cannot be declared unsupported; the others can, only while their capability is off. A case whose scenario is missing fails |
+| BILL-RAIL | 24, 49-51 + adapters | projection lists its degradations; offer id round-trips; replayed or reordered webhook (a refund or a dispute before its payment); missing env stops startup; capabilities against offers, including a rail with no refund path (BILL-RAIL-CAPS) |
+| BILL-PAY-UNSUPPORTED, BILL-SUB-RENEWAL-FAILED, BILL-SUB-ENDED, BILL-DISPUTE-*, BILL-REFUND-REF | 44, 47, 48, 6 | an unsupported payment is owed and gives no credit; a failed renewal and an ended subscription; a dispute inquiry freezes nothing, several disputes, a late win, a win before its opening; the same refund reference twice is one refund |
 
 ## Rationale
 
@@ -516,11 +701,18 @@ against the host's real stores through `{ stores, clock, rails, manifest }`:
 
 ## Reference implementation
 
-Planned `@agentproto/billing`, laid out like `@agentproto/role`: `schema.ts`,
-`defineBillingManifest` (`createDoctype`), `manifest/parseBillingManifest`,
-`spec.ts` (`createVerbs`), pure `planPayment`, `planReclaim`, `resolvePayer`,
-`nextGrantOccurrences`, `tieredLots` on top of `@agentproto/wallet`, the
-projections `toStripeCatalog` and `toAutumnPlan`, and `./testing`.
+`@agentproto/billing` (agentproto/ts, `packages/billing`) holds the manifest
+parser and `defineBillingManifest`, the payment path on the AIP-49 journal
+(`checkPayment`, `planPayment`, `applyPayment`, `handleWebhook`), the reclaim,
+period and payer logic, the `SettlementProvider` contract with its capability
+check (`assertRailCapabilities`), the provider registry, the spend primitives
+(`./spend`), and the conformance and SET-* contract suites (`./testing`,
+`./contract-tests`). `@agentproto/billing-stripe` (`packages/billing-stripe`)
+is the first provider: webhook verification and facts, checkout, portal,
+refunds and catalog sync; it serves the `redirect` checkout outcome only, needs
+the rail id `stripe`, and answers a refund it refuses (an empty `ref`, an amount
+under 1) as `{ ok: false }` rather than by throwing. A projection onto Autumn is
+not implemented.
 
 ## Security considerations
 
@@ -550,7 +742,7 @@ Carried by a separate pull request against AIP-49 (this annex is the summary).
 - **A7** `ruleSet.settleIn?: SettlementNetwork[]`, the inbound counterpart of `settleOut`; absent means the same as `settleOut` when it names a network, no external entry otherwise.
 - **A8** An edge may list `excludes` (restriction tags it never draws).
 - **A9** Optional `cause` on entries and lots, opaque to fold and spend.
-- **A10** A payment provider is a `SettlementProvider` (this AIP) implementing `SettlementPort`; AIP-49 requires only the two methods of the port.
+- **A10** A payment provider is a `SettlementProvider` (this AIP) implementing `SettlementPort`; AIP-49 requires only the two methods of the port. Declared capabilities, checkout, portal and catalog sync live in this AIP, not in AIP-49.
 
 ## Annex B: amendments to AIP-55 PRODUCT
 
@@ -579,4 +771,4 @@ Carried by a separate pull request against AIP-55 (this annex is the summary).
   [Agency platform](./resources/aip-74/draft/examples/agency-platform/BILLING.md)
   (buyer-chosen top-up + net tax + hierarchy allocate/reclaim),
   [Usage SaaS](./resources/aip-74/draft/examples/usage-saas/BILLING.md)
-  (custom 1 000-credit anchor + `spendOrder` + one-time bundle + Autumn rail).
+  (custom 1 000-credit anchor + `spendOrder` + one-time bundle + an Autumn rail, declared only: no Autumn adapter is implemented).
