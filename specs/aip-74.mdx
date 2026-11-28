@@ -51,7 +51,7 @@ from it; until then a field may change.
 
 **Weight rule.** A field is in this AIP only if at least two real products need
 it; everything else is `metadata.<vendor>` or an `x-<vendor>:<name>` strategy.
-The normative rules are numbered 1 to 52 (§Rules, §Rates and anchor currency, §Usage and spend, §Payment providers); where a rule says MUST, SHOULD or MAY the word is the requirement level, and any other rule states what a conforming implementation does.
+The normative rules are numbered 1 to 56 (§Rules, §Rates and anchor currency, §Usage and spend, §Payment providers); where a rule says MUST, SHOULD or MAY the word is the requirement level, and any other rule states what a conforming implementation does.
 
 ## Motivation
 
@@ -212,7 +212,8 @@ Rule groups, in the order of the file: 1-25 in this section (payment, refunds an
 disputes, conversions, grants and subscriptions, accounts, manifest); 41-49
 continue this section (payment facts as rails bill them, reclaim, subscription
 and out-of-order facts); 50-52 in §Payment providers; 26-28 in §Rates and anchor
-currency; 29-40 in §Usage and spend. The numbers are stable: they are cited by
+currency; 29-40 and 53-56 in §Usage and spend (53-56: holds whose outcome is
+unknown). The numbers are stable: they are cited by
 the conformance suites.
 
 Payment
@@ -637,6 +638,38 @@ Named rules
     39). The result and its trace name the rule that decided and the ones that
     passed. The order is the host's to choose and matters.
 
+Holds whose outcome is unknown
+
+A hold is the sequence `reserve`, then `capture` and `release` (rule 33). The
+journal write of a step can fail after it landed: the caller then knows nothing.
+The four rules below keep that case from authorizing work or moving money twice.
+
+53. **One gate.** The result of a `hold` states its `status`: `reserved`,
+    `denied` (`insufficient_funds`, `invalid_amount`, `key_conflict`) or
+    `uncertain` (`outcome_unknown`). Only `reserved` allows the work to start;
+    `uncertain` never does. The result of a `settle` or `release` states its
+    `status`: `confirmed` (money was captured), `released` (nothing was
+    captured, the reserve went back, or there was no reserve to give back) or
+    `uncertain`. A `settle` on a hold that nothing wrote answers `released` with
+    zero amounts and writes nothing; `reconcile` (rule 55) tells that case from a
+    real release, which carries a release entry.
+54. **Uncertain is not a guess.** When the journal write throws, `hold`,
+    `settle` and `release` answer `uncertain` instead of throwing. An uncertain
+    `settle` or `release` carries no amount (charged, released and overrun are 0
+    and prove nothing): it counts neither as paid nor as given back. Replaying
+    the same key (rule 36) writes once and returns the true result. Only the write
+    is caught: a read of the journal that fails, or an amount that is not a number,
+    still throws, having written nothing.
+55. **Reconcile reads the journal.** A `reconcile(account, holdId)` operation
+    answers `{ status }`, from the journal alone, `confirmed` (a capture carries the key),
+    `released` (a release does), `reserved` (only the reserve does) or `absent`
+    (nothing does). A hold nothing wrote is `absent`, never assumed.
+56. **Sweep never undoes a capture.** `sweep(account, { olderThanMs })` closes
+    with a release the holds of the account that are still open and older than the
+    threshold, and returns their keys. It reads the journal first: a hold whose settle landed without acknowledgement is
+    left as it is and is not reported as swept. A hold whose close is still
+    uncertain stays open and is not reported either; `reconcile` tells its state.
+
 ### Writing an overlay (informative)
 
 A host's own billing rules (its packs and bonuses, expiries, caps, overdraft
@@ -674,7 +707,7 @@ against the host's real stores through `{ stores, clock, rails, manifest }`:
 | BILL-CONV | 9-14 | a `capMinor` becomes the edge `cap` (and is applied by the host until AIP-49 enforces it); a bonus tag appears in `excludes`; 200 USD cents at 100 credits per USD = 20 000 credit hundredths; 200 EUR cents at fx 1.18 = 23 600; a fiat conversion declaring its own ratio is rejected; points (decimals 0) to credits (decimals 2); net vs gross; disabled edge in the arbitrage check |
 | BILL-INCL | 15-18 | two weekly grants both land; rollover none / unbounded; past_due then close; upgrade |
 | BILL-PAYER | 19-20 | 4-level tree, no cascade, corrupted chain |
-| BILL-USE | 29-40 | 1 USD of cost at margin 2 at 100 credits per USD = 20 000 minor; 1 EUR at fx 1.18 = 11 800 at margin 1; `at-cost` ignores `defaults.margin`; an unpriced event is refused; a replayed key writes once; a rule cannot raise an amount; a rule that throws refuses; a spend stops at the floor of a lot; a rule gets a frozen snapshot; a category under its declared `marginFloor` fails. The invariants (rules 36-39) ship as an exported contract suite that a host runs in its own CI at every bump of the implementation |
+| BILL-USE | 29-40, 53-56 | 1 USD of cost at margin 2 at 100 credits per USD = 20 000 minor; 1 EUR at fx 1.18 = 11 800 at margin 1; `at-cost` ignores `defaults.margin`; an unpriced event is refused; a replayed key writes once; a rule cannot raise an amount; a rule that throws refuses; a spend stops at the floor of a lot; a rule gets a frozen snapshot; a category under its declared `marginFloor` fails. HOLD-8 to HOLD-10 (the `holdsContractCases` suite): a lost acknowledgement of a hold is `uncertain`, never authorizes work, and `reconcile` finds the reservation that landed or answers `absent`; an uncertain settle is neither paid nor released and its replay has one effect; sweep does not undo a capture that landed. Not covered by these cases: `reconcile` answering `released`, a sweep whose close stays uncertain, and the `denied` reasons other than `insufficient_funds`. The invariants (rules 36-39) ship as an exported contract suite that a host runs in its own CI at every bump of the implementation |
 | SET | 1-5, 20, 41-52 | `settlementProviderContractCases`, run by every provider package in its CI against its own `SettlementProvider`, with a factory of signed requests in the rail's vocabulary. SET-1 wrong signature (rule 1); SET-2 an event about no money gives no fact; SET-3 same event twice (rule 2); SET-5 a refund before its payment (rule 49); SET-5-SUB a renewal failure or an end before the period (rule 48); SET-6 capabilities honest (rule 50); SET-7 an offer the rail does not serve refuses to start (rule 50; it tests the `subscriptions` flag, not the refund path of rule 51); SET-8 no secret leaks; SET-9 mode; SET-10 return URLs (rule 52); SET-11 catalog sync idempotent; SET-12 owner keys of a checkout (rules 20, 52); SET-13 incomplete then complete event (rule 43); SET-21 refund lifecycle (rules 45, 46); SET-22 disputes (rule 47). Ids 4 and 14-20 are not defined. SET-1, 2, 3, 6, 7, 8, 9 and 13 apply to every provider and cannot be declared unsupported; the others can, only while their capability is off. A case whose scenario is missing fails |
 | BILL-RAIL | 24, 49-51 + adapters | projection lists its degradations; offer id round-trips; replayed or reordered webhook (a refund or a dispute before its payment); missing env stops startup; capabilities against offers, including a rail with no refund path (BILL-RAIL-CAPS) |
 | BILL-PAY-UNSUPPORTED, BILL-SUB-RENEWAL-FAILED, BILL-SUB-ENDED, BILL-DISPUTE-*, BILL-REFUND-REF | 44, 47, 48, 6 | an unsupported payment is owed and gives no credit; a failed renewal and an ended subscription; a dispute inquiry freezes nothing, several disputes, a late win, a win before its opening; the same refund reference twice is one refund |
