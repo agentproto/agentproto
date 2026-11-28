@@ -1,0 +1,741 @@
+---
+title: "AIP-79: COLLECT (collect/v1): collecting public items and their counters with provenance"
+description: "Specifies a source-agnostic format and engine contract for collecting public items (articles, posts, threads, submissions, reviews, videos) and their metrics with provenance: the collection recipe (collect.recipe/v1: sources, queries with subject labels, window, sampling bands with quota, per-domain cap and seed, caps, workers, lookahead), the collected item, the append-only observation (a missing counter is never zero, the displayed value is kept), the actor with dated audience readings (karma is not audience, an unknown audience carries a reason), the pickup (kind, method, verified rule), the connector contract (a deterministic plan, a network-only fetch, a pure replayable parse, plus a declaration of counters, access, capabilities and pace), the transport contract (api, http, browser, with the failures that escalate and the browser challenge hard stop), dedup at three levels, and run provenance (content-addressed raw bodies, a task log, deterministic resume). It fixes no source: platforms appear only as non-normative examples. A collected item can be imported as an AIP-10 knowledge source."
+aip: 79
+status: Draft
+type: Schema
+created: 2026-11-28
+author: Jeremy André <jeremy@agentik.net>
+requires: [1, 10]
+resources: ./resources/aip-79/draft
+discussions-to: https://github.com/agentproto/agentproto/discussions
+ref-impl: https://github.com/agentproto/ts/tree/main/packages/collect
+layer: memory
+---
+
+| Field | Value |
+|---|---|
+| AIP | 79 |
+| Title | COLLECT (collect/v1): collecting public items and their counters with provenance |
+| Author | Jeremy André &lt;jeremy@agentik.net&gt; |
+| Status | Draft |
+| Type | Schema |
+| Requires | [AIP-1](/docs/aip-1) (process), [AIP-10](/docs/aip-10) (KNOWLEDGE: a collected item can be imported as a `knowledge.source/v1`, see §Bridge to AIP-10) |
+| Composes with | [AIP-18](/docs/aip-18) (COLLECTION: a different concept, see §Not to be confused with), [AIP-63](/docs/aip-63) (BROWSER: its `recipe/v1` is a site recipe, a different doctype) |
+| Doctypes | `collect.recipe/v1`, `collect.item/v1`, `collect.observation/v1`, `collect.actor/v1`, `collect.pickup/v1` |
+| Created | 2026-11-28 |
+| Packages (ref-impl) | `@agentproto/collect` (schemas, connector contract, engine, stores, HTTP and API transports), `@agentproto/collect-cli` (the `collect` binary). Both Apache-2.0. |
+| Schemas | `resources/aip-79/draft/*.schema.json` (generated from the reference zod schemas) |
+
+## Abstract
+
+COLLECT defines how a program gathers public content from places that were
+not built to be read by programs, and keeps enough evidence to trust the
+result. It fixes five record shapes (item, observation, actor, pickup and the
+recipe that drives a run), a connector contract that separates planning,
+fetching and parsing so that every stored body can be parsed again without a
+network, a transport contract with explicit rules for when to try the next
+way of reaching a page and when to stop, and the dedup and provenance rules
+that make a run resumable and its numbers auditable. No source is
+standardized here: a connector is the only place a platform is named.
+
+## Motivation
+
+Agents are asked to measure things on the open web: what was published about
+a topic, how far a post travelled, who said it, who repeated it. Every team
+rebuilds the same plumbing, and the same mistakes recur:
+
+- **A missing number becomes zero.** A platform that hides a counter, or a
+  page that did not load it, yields `0` in a spreadsheet and the statistics
+  downstream are wrong without anyone noticing.
+- **Audiences are conflated.** A forum's karma, a follower count and a
+  subscriber count are different quantities. Merged into one column they
+  support no conclusion.
+- **No evidence.** The number is in a table, the page it came from is gone,
+  so a parser fix cannot be replayed and a claim cannot be checked.
+- **Duplicates distort.** The same article reached through two URLs, or the
+  same post collected twice, counts twice.
+- **Crashes and reruns double-count.** A run that dies half way cannot be
+  resumed without re-fetching, so it is run again and writes again.
+- **Challenge pages are bypassed.** Fallback logic grows until it tries to
+  defeat a verification page.
+
+[AIP-10](/docs/aip-10) turns sources into a curated wiki, but says nothing of
+how a source is gathered. COLLECT is that upstream half: it produces
+dated, attributed, replayable records that AIP-10 can ingest.
+
+## Scope
+
+In scope: the record shapes, the connector and transport contracts, the
+sampling and dedup rules, and the run provenance an interoperable
+implementation must keep.
+
+Out of scope: any specific source (no connector is normative), analysis or
+scoring of what was collected, a scheduler, the choice of a store (the
+on-disk layout is informative), and any technique to defeat access controls.
+
+## Terminology
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in
+RFC 2119.
+
+| Term | Meaning |
+|---|---|
+| Recipe | A `collect.recipe/v1` document: what to collect and how hard to push. |
+| Connector | A module that knows one source. It plans tasks, fetches bodies, parses them. |
+| Task | A unit of work a connector plans: a stable id and plain-JSON parameters. |
+| Raw | A body a connector fetched, stored as received, whatever its status. |
+| Transport | A way to reach a page: `api`, `http` or `browser`. |
+| Item | One collected piece of public content. |
+| Observation | One dated reading of an item's counters. |
+| Actor | An author or submitter. |
+| Pickup | A link from an item to a later item that republishes or cites it. |
+| Run | One execution of a recipe, identified by a `runId`. |
+| Store | Where raws, records and the run log are kept. |
+
+## Not to be confused with
+
+[AIP-18](/docs/aip-18) COLLECTION defines typed, user-authored record
+collections (a `COLLECTION.md` schema, instantiated by `ITEM.md` files).
+Those are hand-managed workspace records. COLLECT is the opposite: records
+are produced by a machine from outside sources, are append-oriented, and
+carry fetch provenance. The two share the word "item" and nothing else; a
+COLLECT item is a `collect.item/v1`, never an AIP-18 `ITEM.md`. A host MAY
+materialize collected items as an AIP-18 collection, which is outside this
+AIP.
+
+[AIP-63](/docs/aip-63) BROWSER defines a `recipe/v1` manifest (`RECIPE.md`) for
+driving one site in a browser. The COLLECT recipe is named `collect.recipe/v1`
+and has no relation to it: no shared fields, no shared file. A COLLECT recipe
+is a YAML or JSON document that is not required to be a file named
+`RECIPE.md`; an implementation MUST NOT accept a `collect.recipe/v1` where a
+`recipe/v1` is expected, or the reverse.
+
+## Specification
+
+### Conformance
+
+A conforming **collector** implements the engine rules of §Connector, §Transport,
+§Dedup and §Run provenance and writes records that validate against the shapes
+below. A conforming **connector** satisfies §Connector. A conforming
+**reader** accepts the shapes below and applies the reader rules (for example
+the first-record-of-a-key rule). One program may be all three.
+
+JSON Schemas under `resources/aip-79/draft/` describe the property sets. They
+cannot express the cross-field rules; those are normative prose here and a
+validator MUST enforce them.
+
+Timestamps (`firstSeenAt`, `measuredAt`, window bounds) are RFC 3339 date-times
+with an offset. Fields marked *day or timestamp* (`postedAt`, `publishedAt`,
+`accountCreatedAt`) accept a calendar day (`2026-11-20`) as well, because some
+sources display only the date.
+
+### The recipe (`collect.recipe/v1`)
+
+A recipe is an object with these properties. The reference implementation
+drops unknown properties silently; a reader MUST NOT fail on one, and a
+writer SHOULD NOT emit one.
+
+| Property | Type | Rule |
+|---|---|---|
+| `name` | string | Optional label. |
+| `sources` | array, at least 1 | Each entry: `connector` (string, required, a connector id), `instance` (optional string naming an instance of a multi-instance source), `queries` (array, default empty, each `{ text, subject }` with both non-empty), `options` (free object handed to the connector). |
+| `window` | `{ from?, to? }` | Optional timestamps bounding what is of interest. A connector SHOULD use it to limit work; the engine does not filter on it. |
+| `sampling` | object | Optional, see §Sampling. |
+| `caps` | `{ perConnector?, total? }` | Positive integers. Most tasks a connector may start, and most tasks overall. |
+| `workers` | positive integer | Default 8. Concurrency of the non-browser lane. |
+| `lookahead` | positive integer | Most tasks fetched or held ahead of the ordered commit cursor. Default 4 times `workers`. |
+| `sinks` | array of string | Optional names of downstream consumers. Opaque here. |
+
+A `subject` is the label under which a query's results are filed. It is a
+topic the recipe author chose, not something the source asserts. An item
+found through a query MUST carry that label in `subjects` with provenance
+`query`.
+
+A host that stores the recipe with a run MUST store it as it was when the run
+started, together with a hash of it (§Run provenance).
+
+### The collected item (`collect.item/v1`)
+
+| Field | Rule |
+|---|---|
+| `id` | Required, non-empty. Stable identity inside the store. When the source has a native id: `<source>:<nativeId>`. Otherwise `<source>:` followed by the lowercase hex SHA-256 of the canonical URL (§Dedup). |
+| `source` | Required. The source (usually the connector id). |
+| `sourceInstance` | Optional instance of the source. |
+| `kind` | Required, one of `article`, `post`, `thread`, `submission`, `review`, `video`, `query`. A `submission` is an entry that points at something else (for example an aggregator entry linking to an article) and sets `links.target`. |
+| `url`, `canonicalUrl` | The URL as seen, and its canonical form. Both SHOULD be kept: the canonical form is a dedup key only. |
+| `contentId` | Optional content fingerprint (§Dedup). |
+| `contentGroupId` | Optional id of a near-duplicate group (§Dedup, optional). |
+| `subjects` | Array of `{ label, provenance, classifier? }`. `provenance` is `query`, `source_tag` or `classifier`; `classifier` (`{ name, version }`) is present when the provenance is `classifier`. An item MAY have no subject. |
+| `title`, `text`, `textTruncated`, `language`, `wordCount`, `format` | Content descriptors. `textTruncated` is true when `text` is not the whole text. |
+| `authorRef`, `submitterRef` | Refs of actors (§Actor). The author wrote it; the submitter posted it to the place where it was found. |
+| `publishedAt`, `postedAt` | Day or timestamp. Editorial date and platform date. |
+| `firstSeenAt` | Required timestamp. When the collector first stored the item. |
+| `links` | `{ target?, parent?, root?, quoted? }`. Strings (URLs or item ids). |
+| `outboundLinks`, `parts`, `tags`, `hasMedia`, `query` | Outbound URLs; sub-items (`parts`: `{ id, text, authorRef?, postedAt? }`, for example the posts of a thread); free tags; media flag; the query text that found it. |
+| `runId`, `rawRefs` | The run that wrote it and the refs of the raws it was parsed from (§Run provenance). |
+| `ext` | Free object. A connector MAY validate it against its own schema. Consumers MUST ignore keys they do not know. |
+
+An item MUST NOT be required to have a subject, an author, or any counter.
+
+### The observation (`collect.observation/v1`)
+
+An observation is one dated reading of the counters of one item.
+
+| Field | Rule |
+|---|---|
+| `itemId`, `measuredAt` | Required. |
+| `metrics` | Object, default empty. Keys from the counter vocabulary below; values are numbers. |
+| `partMetrics` | Optional map from a part id to a metrics object. |
+| `rawValues` | Optional map from a counter name to the text the source displayed (`"1.2K"`). |
+| `missing` | Optional map from a counter name to a reason: `not_exposed` (the source does not show it), `hidden` (the owner hid it), `blocked` (the access was refused). |
+| `transport`, `runId`, `taskId`, `rawRef` | Provenance. |
+| `recordKey` | Durable identity of an engine-written record (§Run provenance). |
+
+Counter vocabulary: `views`, `likes`, `reposts`, `replies`, `bookmarks`,
+`points`, `comments`, `reactions`, `score`, `rating`, `helpfulVotes`. A
+connector declares which of these it supplies and what each counts
+(§Connector). A counter name means what the connector declares; this AIP
+does not claim two sources' `likes` are comparable.
+
+Rules, all MUST:
+
+1. **Append-only.** A new reading is a new observation. An implementation MUST
+   NOT overwrite or edit a stored observation. The history of a counter is
+   the ordered list of its observations.
+2. **Missing is never zero.** A counter that was not read MUST be absent from
+   `metrics`. When the reason is known it SHOULD be listed in `missing`. A
+   counter MUST NOT appear in both `metrics` and `missing` of one observation.
+   A reader MUST NOT infer `0` from absence.
+3. **Raw values.** Every key of `rawValues` MUST also be a key of `metrics`:
+   a displayed value belongs to a parsed number. The parsed number may be
+   rounded or approximate (`"1.2K"` parsed as 1200). A consumer that needs
+   the precision of the display reads `rawValues`.
+4. **Attribution.** An observation SHOULD carry `rawRef` so the reading can be
+   checked against the stored body.
+
+### The actor (`collect.actor/v1`)
+
+| Field | Rule |
+|---|---|
+| `ref` | Required. Same shape as an item id: `<source>:<native id or handle>`. |
+| `displayName`, `handle`, `profileUrl`, `verified` | Optional descriptors. |
+| `accountCreatedAt` | Day or timestamp. |
+| `audience` | Array of audience readings, default empty. Append-only, like observations: a new reading is added, never substituted. |
+
+An **audience reading** is `{ measuredAt, kind, value?, rawValue?, unknown? }`:
+
+- `kind` is `followers`, `karma` or `subscribers`. They are different
+  quantities. A karma reading MUST stay typed `karma` and MUST NOT be
+  presented or counted as an audience of readers. The coverage count
+  `withAuthorAudience` counts only `followers` and `subscribers`.
+- Exactly one of `value` (a non-negative number) and `unknown` MUST be
+  present. `unknown` is one of `not_exposed`, `not_fetched`, `blocked` and says
+  why the figure is not known. An unknown audience is never `0`.
+- `rawValue` is the displayed text, as for observations.
+
+A source that exposes no audience produces an actor with an empty `audience`
+or readings with `unknown: not_exposed`; either is valid and neither is zero.
+
+### The pickup (`collect.pickup/v1`)
+
+A pickup records that something later repeated or cited an item.
+
+| Field | Rule |
+|---|---|
+| `itemId` | Required. The item that was picked up. |
+| `kind` | `media_pickup`, `crosspost` or `media_publication`. |
+| `pickupItemId`, `pickupUrl`, `outlet` | The picking item (when it was collected), its URL, and the outlet it appeared in. |
+| `relation` | `republication` or `citation`. |
+| `evidence` | `{ outboundLink?, excerpt?, similarity? (0..1), rawRef? }`. |
+| `method` | `link`, `content_id`, `near_text`, `declared` or `legacy_flag`. |
+| `verified` | Boolean, see below. |
+| `firstSeenAt`, `measuredAt` | Required timestamps. |
+| `runId`, `taskId`, `recordKey` | Provenance. |
+
+The **verified rule**: `verified` MUST be true exactly when `method` is
+`link`, `content_id` or `declared` (the methods whose evidence is exact), and
+false for `near_text` and `legacy_flag`. A record that breaks this MUST be
+rejected. Per method:
+
+- `link`, `content_id`: the pickup MUST carry some evidence (an
+  `outboundLink`, an `excerpt` or a `similarity`) AND `evidence.rawRef`. A
+  verified pickup is one a reader can re-check against a stored body.
+- `declared`: the picking party stated it; it MUST carry an `excerpt`, an
+  `outboundLink` or an `outlet`.
+- `near_text`: approximate text similarity. Never verified.
+- `legacy_flag`: imported from a source that only said "picked up". Never
+  verified.
+
+Pickups are append-only, like observations.
+
+### Connector
+
+A connector has a **declaration** and three functions.
+
+#### Declaration
+
+| Field | Rule |
+|---|---|
+| `id` | Lowercase letters, digits and dashes, starting with a letter or digit. |
+| `version` | Non-empty string. A change in what `parse` outputs SHOULD change the version. |
+| `transports` | Ordered, at least one, no duplicates, from `api`, `http`, `browser`. The preference order: the engine tries them in this order. |
+| `access` | `{ level: "none" }`, `{ level: "key", secret }` (needs the named secret) or `{ level: "session", site }` (needs a logged-in session on `site`). Default `none`. |
+| `capabilities` | Subset of `search`, `list`, `read-by-url`, `author-profile`, `re-observe`. |
+| `counters` | Array of `{ name, unit, scope, primary }`. `name` is from the counter vocabulary; `unit` says what is counted (`count`, `points`, `stars`); `scope` is `root` (the root message only) or `thread` (the whole thread); `primary` marks the source's own main counter. At most one counter is primary and a name appears once. |
+| `pace` | `{ delayMs (default 0), maxTasksPerRun? }`. `delayMs` is the minimum interval between two requests to one host. |
+| `ext` | Optional schema for the `ext` of the items it returns. A parsed item whose `ext` fails it MUST be rejected. |
+
+A declaration that breaks a rule above MUST be refused when the connector is
+defined, naming the connector. A name or id MUST NOT reveal or embed a
+credential. A connector does not hold secrets: it names them (`access.secret`)
+and the engine's secrets port supplies them.
+
+A future revision may add a declaration of how a `session`-level connector
+checks that its session is still valid. It is not part of `collect/v1`.
+
+#### The three functions
+
+1. `plan(recipe, sources)` returns the tasks for the recipe's sources that
+   name this connector. It MUST be **deterministic**: the same recipe gives
+   the same tasks with the same ids, in the same order, and it MUST NOT do
+   I/O. A task id is unique within its connector. A task is `{ id, kind?,
+   params }` with `params` plain JSON. A task of `kind: "read"` fetches one
+   item by URL.
+2. `fetch(task, transport, context)` is the **only phase that touches the
+   network**. It returns `{ raws, tasks? }`: the raw bodies (each with url,
+   file extension, bytes, optional HTTP status, optional `challenge` flag) and
+   follow-up tasks (next page, linked article, author profile). It uses the
+   transport the engine gives it, never one of its own. Its follow-up tasks
+   MUST be deterministic given the raws.
+3. `parse(input)` turns **one stored raw** into `{ items, observations,
+   actors, pickups }`. It MUST be **pure**: a function of the stored bytes and
+   the task only, with no clock, no randomness and no I/O, so that parsing a
+   stored raw again gives the same records. The engine fills what it can
+   compute (item id from the canonical URL, `contentId`, `firstSeenAt`,
+   `measuredAt`, provenance) when the connector leaves it out.
+
+A conforming engine MUST store every raw before parsing it, and MUST validate
+every record of a task against the shapes above before writing any of them:
+a task writes all its records or none.
+
+#### Ingest
+
+Per task, a conforming engine MUST: store the raws, parse them, validate the
+whole result, apply sampling (§Sampling), dedup (§Dedup), write items, then
+observations, actors and pickups, then mark the task `done`. Observations and
+pickups MUST carry `runId`, `taskId` and a `recordKey`. A connector that has
+no usable transport is `skipped` and the run goes on.
+
+### Transport
+
+A connector's `fetch` receives one of three transports. The contracts are
+interfaces; the shapes are informative, the behaviour below is normative.
+
+- **`http`**: a plain request with a response `{ status, headers, body, url }`
+  (`url` is the final URL after redirects). It sends no credentials of its own.
+- **`api`**: the same request interface, with authentication added from the
+  secrets port. A missing or empty secret fails before any request with a
+  *missing secret* error. The secret value MUST NOT appear in a stored body,
+  header, event, report, error message or URL; every occurrence (raw,
+  percent-encoded, form-encoded) is replaced by `[redacted]`. A secret in the
+  query string is removed from the URL that is returned.
+- **`browser`**: drives a real page the transport opened itself. Operations:
+  open a background page, evaluate a script, fetch from inside the page
+  (same origin), scroll, wait for a selector or predicate, close.
+
+**HTTP policy** (every network transport): requests have a timeout and a size
+cap (a 2xx body over the cap is a failure of cause `http`, not retried, no
+fallback). Retries on network errors, 429 and 5xx use exponential backoff and
+jitter and MUST honour `Retry-After` (seconds or an HTTP date) within a bound;
+an unsafe method (POST, PATCH) MUST NOT be retried unless enabled. Redirects
+are followed one hop at a time; credential headers MUST be dropped when a hop
+changes origin, and a request whose credential is in the URL MUST refuse a hop
+that leaves the origin. The engine MUST pace requests to one host (a FIFO gate
+per host shared by all connectors, using `pace.delayMs`).
+
+**Failure classification and fallback.** The engine tries a task's transports
+in the connector's order. A failure carries a cause: `blocked`, `empty`,
+`network`, `http`, `challenge`, `parse`, `other`. The rules, evaluated in this
+order:
+
+1. A **challenge** wins over everything else (see below).
+2. A non-2xx status decides: **401, 403 and 429 fall back** to the next
+   transport (cause `blocked`); any other non-2xx status is a final failure of
+   cause `http`.
+3. A 2xx response with an **empty body** (cause `empty`) falls back.
+4. A thrown cause `blocked` or `empty` falls back.
+5. A **network** failure (DNS, reset, TLS, timeout, abort) is final: it does
+   not fall back.
+6. A missing secret is not a failure: the engine goes to the next declared
+   transport, and when none remains the task is `skipped` with a reason that
+   names the secret (`missing_secret:<NAME>`) and never its value.
+
+When no transport remains the task fails with the cause of the last attempt.
+Every fallback MUST be recorded (from, to, count) in the run report. A raw is
+kept for a failure that returned a body, so that it can be inspected.
+
+**Challenge pages.** A verification or challenge page is a page that asks the
+visitor to prove they are human. A transport reports one only on real evidence
+(a machine-readable mitigation header, or a 403/429/503 status together with
+an interstitial marker, or a page that is nothing but the interstitial); a
+normal page that embeds a widget or quotes the phrase is content. Heuristics
+that miss a challenge are tolerated; heuristics that flag content are not.
+
+- Seen by `http` or `api`: the task moves to the next transport, or fails with
+  cause `challenge` when none remains.
+- Seen by the `browser`: a **hard stop**. The raw is kept. There is **no
+  fallback and no retry**. The engine MUST NOT start any new request for that
+  connector for the rest of the run, MUST abort that connector's requests that
+  are in flight, and MUST record its queued and late tasks as `skipped` with
+  reason `challenge`. The run continues for other connectors. An
+  implementation MUST NOT attempt to solve, bypass or wait out a challenge.
+
+**Browser rules (read-only).** The browser transport MUST be read-only. It
+touches only pages it opened itself, never a page the user already had. It
+MUST NOT submit forms, post, send, purchase, or otherwise mutate state on the
+source, and its interface offers no operation to click or type. Requests a
+page makes by itself are outside the engine's pacing, so the browser lane is
+serialised (one browser task at a time) and paced by `pace.delayMs` on each
+open and in-page fetch.
+
+**Scheduling.** The engine runs api and http attempts in a bounded pool of
+`workers`, and the browser in a lane of one. Each attempt is queued in the lane
+of its own transport, so a fallback moves a task between lanes. Start order is
+guaranteed inside a lane by the global order key (connector index in the recipe,
+plan index, then follow-up depth and index); there is no order across the
+two lanes.
+
+### Sampling
+
+`recipe.sampling` thins the candidate items a listing or search task returns.
+Tasks of kind `read` are never sampled. Without `sampling` nothing changes.
+
+```yaml
+sampling:
+  bands:
+    - { metric: views, min: 0, max: 999, quota: 50 }
+    - { min: 1000, max: 99999, quota: 50 }
+  keepMissingMetric: false
+  perDomainCap: 2
+  seed: 42
+```
+
+| Field | Rule |
+|---|---|
+| `bands` | Array of `{ metric?, min?, max?, quota? }`. `metric` is a counter (default: the connector's primary counter). `min` and `max` are inclusive and either may be absent; `min` MUST NOT exceed `max`. `quota` is the most candidates the band keeps. |
+| `keepMissingMetric` | When a candidate has no value for any band's counter: drop it as `no_metric` (default) or, if true, keep it outside every band. |
+| `perDomainCap` | Positive integer. Most kept items per host. |
+| `seed` | Integer. Makes any forced choice deterministic. |
+
+For each candidate, in this order:
+
+1. **Bands.** The candidate falls in the first band whose range holds its
+   counter, read from the observations of the same parse. No value for a band
+   counter: `no_metric` (or kept, see above). A value that fits no band:
+   `out_of_bands`. A full band: `band_quota`.
+2. **Per-domain cap.** The host is the lowercase host with a leading `www.`
+   removed, taken from the item's canonical URL; for a `submission` it is the
+   host of `links.target` when that is a URL, else of the first outbound link,
+   so a submission counts against the article's site and not the aggregator's.
+   Beyond the cap: `domain_cap`. A candidate that fails one rule MUST NOT use
+   the quota or cap of the other.
+3. **Seed.** When a quota or cap forces a choice, the choice MUST be a
+   function of the recipe, the seed and the candidates only, and MUST NOT
+   depend on the order in which the connector listed them (sort by stable id
+   first, then shuffle with a seeded generator; the reference uses
+   mulberry32). Without a seed, the first seen in plan order is kept.
+
+Quotas, caps and the seed are per connector.
+
+**Order guarantee.** Fetching and parsing MAY run in parallel, but results
+MUST be committed (sampled, deduplicated, written) strictly in plan order, a
+follow-up task right after its parent, so that the kept set does not depend on
+the worker count or on latency: it equals that of a one-worker run. A terminal
+failure or a skip releases its turn; a task in transport fallback keeps it.
+`lookahead` bounds how many tasks may be fetched or held ahead of the commit
+cursor.
+
+**What is sampled.** An item that already exists in the store (same id, or
+same canonical URL) is known: it is not sampled, uses no quota or cap, and its
+new observation is written as usual. Among new candidates, a repeated id and
+several ids sharing one canonical URL are one candidate, decided on the member
+with the highest counter (ties: the smaller URL, then the smaller id).
+
+**Audit.** Every distinct candidate MUST get exactly one decision line in the
+run log (`kept` or `dropped`, with the rule, the band, the domain, the seed,
+the task and the time), written before any counter moves. A dropped candidate
+writes no item, observation, pickup or seen key, and no actor that only it
+referenced. The run report adds, per connector, `sampled: { candidates, kept,
+dropped: { <rule>: n } }`. On resume the counters are rebuilt from the decision
+lines and a decision already taken is reused.
+
+### Dedup
+
+An implementation MUST keep one item per identity, and MUST NOT write a
+second item for a key it has already seen. Keys, from the strongest:
+
+1. **Native id.** `<source>:<nativeId>`. A native id given as a number MUST be
+   a safe integer; larger ids MUST be passed as strings.
+2. **Canonical URL.** The dedup key of a page without a native id (and a
+   second key for one that has an id). The canonical form of an http(s) URL
+   has: scheme and host in lowercase (the path keeps its case), no
+   credentials, no fragment, no default port, tracking parameters removed
+   (the `utm_` prefix, and click identifiers such as `fbclid`, `gclid`,
+   `msclkid`, `mc_cid`, `igshid`; `si` only on video-site hosts), the remaining
+   parameters ordered by name (the order of a repeated name is kept), and no
+   trailing slash. Anything that is not an absolute http(s) URL is returned
+   trimmed and unchanged. The original URL MUST be kept next to it, and the
+   canonical form is computed from the final URL: redirects are not followed
+   by the function.
+3. **Content fingerprint.** `contentId` is the lowercase hex SHA-256 of the
+   text after Unicode NFKC normalization, lowercasing, replacing runs of
+   punctuation and symbols by a space, collapsing whitespace and trimming. Text
+   that normalizes to nothing has no `contentId`, so unrelated empty items never
+   share one. The same text under two URLs yields **two items that share one
+   `contentId`**: a content match is a signal, not a merge.
+4. **Near-duplicate grouping** (`contentGroupId`) is OPTIONAL and reserved:
+   `collect/v1` defines the field and no algorithm. An implementation that
+   fills it SHOULD record the method on the item (`ext`) and MUST NOT treat a
+   near duplicate as a verified pickup (§The pickup).
+
+The **seen index** maps each key (`id:`, `url:`, `content:` prefixed) to the item
+that owns it. Observations, links and pickups that name an item under an
+alias MUST be resolved to the owner. A repeat is counted as a duplicate in
+the report and still contributes its observation.
+
+### Run provenance
+
+A run MUST leave enough to answer "where did this number come from" and to
+resume.
+
+**Raws.** Every fetched body MUST be stored as received, content-addressed
+by the SHA-256 of its bytes, and indexed with: URL, fetch time, HTTP status,
+file extension, byte count, transport, `runId`, the id of the task that
+fetched it (`<connector>/<task id>`), and the failure cause when the fetch
+failed. A body of a failed fetch is kept when there is one. The same bytes for the
+same connector and period land on the same address and are stored once; the
+index line is appended on every fetch. An item's `rawRefs` and an
+observation's `rawRef` point at these refs. A store MAY compress raws.
+
+**The run record.** At start a run MUST write: its id; the recipe as it was
+and the hash of that recipe; the root plan, written whole and atomically
+before any task runs. A task log records, per task, its status
+(`pending`, `started`, `done`, `failed`, `skipped`), transport, reason or
+failure cause, global order, its counters (items, new items, duplicates,
+observations, metric values, duration), the escalations it went through, and the task
+itself (so the run can be rebuilt from the log alone). The last line for a
+task id is its current state. The engine MUST record a task start before it
+fetches, so that a crash after a start is visible and still charges the caps.
+An event log and a final **run report** (per connector: status `ok`, `partial`,
+`failed` or `skipped`; task counts; new items; observations; duplicates;
+failures by cause; escalations; duration; sampling summary; coverage) are kept.
+
+**Record keys.** Each engine-written observation and pickup carries a
+`recordKey`: a hash of the run id, the task, the raw hash and the position in
+the parse output. A reader MUST keep the first record of a key and drop later
+ones, so that a task redone after a crash that fetched the same bytes does not
+double-count, while distinct readings with equal values are all kept. A page
+whose bytes changed is a new raw and a new reading.
+
+**Resume.** `resume(runId)` MUST reload the frozen recipe, the plan and the
+task log (replanning from the frozen recipe if no plan was written); MUST NOT
+fetch again a task that is `done`; MUST redo `pending`, `failed`, `skipped` and
+`started` tasks in their recorded global order; and MUST restore the caps from
+the task states, so that a retried failed task takes no new budget.
+
+**Cap accounting.** `caps.perConnector` and `caps.total` count task starts. A
+task start is charged once and a crash after the start still counts.
+
+**Replay.** Because parse is pure and raws are stored, an implementation
+SHOULD offer a rebuild that re-parses stored raws into a new store without a
+network, using for each raw the task that fetched it (found through the task
+id in the raw index). It MUST NOT rewrite the source store.
+
+**One writer.** A store MUST be written by one writer at a time (a lock held
+for the whole run), and a log append MUST NOT interleave with another. A
+reader MUST tolerate an unreadable line (for example a torn last line after a
+crash) by skipping it and reporting the count, and MUST NOT throw on it.
+
+**Coverage.** A report MAY carry coverage cells keyed by source, format,
+language and subject, with counts (never shares) of: items, items with an
+author audience (`followers` or `subscribers` only), items with a reading of
+the primary counter, with an age (`postedAt` and `measuredAt`), with an
+author id, with a unique content id, and *eligible* items (audience, primary
+metric, age and author id all present). A reader computes shares.
+
+### Storage layout (informative)
+
+The reference stores records under a root directory. Another store is
+conforming if it provides the same operations (raws by content hash, items
+with last write wins, append-only observations, actors and pickups, a seen
+index, run logs, a writer lock). The layout of the reference:
+
+```
+<store>/
+  collect.json                 { "schemaVersion": 1 }
+  raw/<connector>/<yyyy-mm>/<sha256>.<ext>.gz
+  raw/index.jsonl
+  items/<source>.jsonl         last line for an id wins
+  observations/<source>.jsonl  append-only
+  actors/<source>.jsonl        append-only
+  pickups.jsonl                append-only
+  seen.idx
+  runs/<runId>/                recipe.json, plan.jsonl, tasks.jsonl, sampling.jsonl, events.jsonl, report.json
+```
+
+A store SHOULD carry a schema version, refuse a newer one than it knows, and
+migrate an older one in idempotent steps. A stale lock from a dead process on
+the same host MAY be broken automatically; a lock from another host MUST NOT.
+
+### Bridge to AIP-10 (informative)
+
+[AIP-10](/docs/aip-10) ingests immutable `knowledge.source/v1` files that an
+LLM curates into entries. A collected item maps onto one as follows. The
+bridge itself is not part of `collect/v1` and its package is not published at
+the time of writing; this section describes the intended mapping so that
+implementations converge.
+
+| COLLECT | AIP-10 source |
+|---|---|
+| `title`, else the first words of `text` | `title` |
+| `text` (and `parts` rendered in order) | the source body |
+| `canonicalUrl`, else `url` | the origin URL of the source |
+| `id` | the source id, so re-import is idempotent |
+| `publishedAt`, else `postedAt` | the source date |
+| `subjects[].label` | candidate tags or topics, with the `provenance` kept |
+| `rawRefs`, `runId`, `firstSeenAt` | provenance fields, so a curated entry cites the stored body |
+| `ext` | carried in vendor extensions, never interpreted |
+
+An import MUST NOT edit the item (AIP-10 sources are immutable) and SHOULD
+skip an item whose `textTruncated` is true unless the importer says so. A
+`submission` with a `links.target` SHOULD import the target when it was
+collected, and the submission only as context.
+
+## Rationale
+
+**Why a recipe, a connector and a transport, three things?** The recipe says
+what to collect and is portable. The connector says what a source means and
+is the only place a platform is named. The transport says how to reach a page
+and is the only place network policy lives. Keeping them apart lets a recipe
+run against a different connector, a connector gain a transport, and a
+transport policy change without touching either.
+
+**Why plan / fetch / parse?** A deterministic plan makes a run resumable
+without trusting a log of what a connector decided. Confining the network
+to `fetch` and keeping `parse` pure means every parser fix can be replayed
+over stored raws with no network, and a number can be traced to the exact bytes
+it came from.
+
+**Why "missing is never zero"?** Because a zero looks like data. The three
+reasons (`not_exposed`, `hidden`, `blocked`) turn a gap into information.
+
+**Why is a challenge a hard stop in the browser?** The browser is the last
+transport. A challenge there means the source is asking for a human; every
+further request is a bypass attempt or a wasted one. Stopping the connector
+keeps the other connectors going and keeps the operator in control.
+
+**Why per-plan-order commit?** Without it, the sample would depend on which
+request happened to answer first, and two runs of one recipe could keep
+different items. The cost is bounded buffering (`lookahead`).
+
+**Why `recordKey` and not a database transaction?** Stores can be plain
+append-only files. An identity derived from run, task, raw and position makes
+a redone task idempotent for readers without a transaction.
+
+**Alternatives.** Extending AIP-18 COLLECTION was rejected: it is a hand-edited
+record type, not a fetch pipeline. Putting the pipeline in AIP-10 was rejected:
+KNOWLEDGE starts after the source exists. Reusing AIP-63 `recipe/v1` was
+rejected: it drives one site's browser tools and has a closed manifest with no
+notion of sampling, observations or provenance.
+
+## Reference Implementation
+
+- `@agentproto/collect` ([packages/collect](https://github.com/agentproto/ts/tree/main/packages/collect)):
+  the zod schemas (`CollectItem`, `Observation`, `Actor`, `Pickup`, `Recipe`,
+  `RunReport`, `Coverage`), `defineConnector` and the registry, the transport
+  contracts, the engine (`createCollector`, `run`, `resume`), sampling,
+  `canonicalUrl` and `textFingerprint`, a memory store and an on-disk store, an
+  HTTP transport and an API transport (Node entry).
+- `@agentproto/collect-cli` ([packages/collect-cli](https://github.com/agentproto/ts/tree/main/packages/collect-cli)):
+  the `collect` binary (`init`, `connectors`, `doctor`, `run`, `resume`,
+  `runs`, `status`, `export`, `reparse`).
+
+Both are Apache-2.0. The browser transport is a contract in the reference; a
+shipped implementation of it is not part of the packages above at the time of
+writing, and the CLI reports a connector that needs it as unusable. The JSON
+Schemas in `resources/aip-79/draft/` are generated from the reference zod
+schemas.
+
+### Non-normative examples
+
+These illustrate the shapes. Nothing here is part of the contract and no source
+is endorsed.
+
+- *An aggregator submission linked to its article.* An item of kind
+  `submission` with `links.target` pointing at the article. Its `points` and
+  `comments` are counters (primary: `points`). The article is collected as a
+  second item of kind `article`. A `pickup` of method `link` may record that a
+  later page links back to the submission. See `examples/item.json` and
+  `examples/pickup.json`.
+- *A social post with rounded counters.* An observation whose `metrics` hold
+  `likes: 1200` and whose `rawValues` hold `"1.2K"`; `views` is listed in
+  `missing` as `not_exposed`. The author is an actor with a `followers`
+  reading and a separate `karma` reading. See `examples/observation.json`
+  and `examples/actor.json`.
+
+## Backwards Compatibility
+
+New. No AIP is replaced. The doctype ids `collect.recipe/v1` and the four
+record doctypes are new and do not collide with `recipe/v1` of AIP-63 or with
+the AIP-18 `collection/v1` doctypes.
+
+## Security Considerations
+
+- **Secrets.** A connector names a secret, never holds one. An implementation
+  MUST NOT write a secret value to a stored body, header, URL, event, task
+  record, report, error message or standard output, in any common encoding
+  (raw, percent-encoded, form-encoded, JSON-escaped). Short values (under
+  four characters) cannot be scrubbed reliably and SHOULD NOT be used as secrets.
+- **Credential leaks on redirect.** Credential headers MUST be dropped when a
+  redirect changes origin. A credential in a URL MUST refuse such a hop.
+- **Access controls.** COLLECT does not authorize anything. A collector MUST
+  respect the access a source grants the operator, MUST NOT try to defeat a
+  challenge, paywall, rate limit or access control, and SHOULD honour a source's
+  published terms and robots rules. Pacing (`pace.delayMs`, the per-host gate)
+  is a normative minimum of politeness, not a guarantee of permission.
+- **Browser.** A logged-in browser session is ambient authority. The read-only
+  and own-pages-only rules bound it; a `session`-level connector SHOULD run
+  against a profile dedicated to collection.
+- **Untrusted content.** Everything fetched is untrusted: text, markup, links
+  and `ext`. A consumer MUST NOT execute it, and an importer that feeds
+  collected text to an LLM (for example the AIP-10 bridge) MUST treat it as data
+  that may contain instructions, not as instructions.
+- **Personal data.** Items and actors are public personal data when they name
+  people. A deployment SHOULD define retention and deletion, and a store SHOULD
+  allow removing an actor and the records that reference it. Audience readings
+  describe public counters only.
+- **Raw bodies.** A raw can contain content the operator did not intend to
+  keep (a page with a signed-in banner, a tracking identifier). Storage SHOULD
+  be access-controlled like any store of fetched pages.
+- **Resource bounds.** Size caps, timeouts, caps on tasks and a bounded
+  `lookahead` keep a hostile or broken source from exhausting the collector.
+
+## Open questions
+
+- A declaration for how a `session`-level connector checks that its session
+  is still valid.
+- A near-duplicate grouping method for `contentGroupId`.
+- A normative view that flattens items, their latest observations and their
+  author's audience (the reference CLI reserves the name and does not provide
+  it yet).
+- Whether the on-disk layout should become a contract once a second store
+  implementation exists.
+
+## See also
+
+- [AIP-10](/docs/aip-10) KNOWLEDGE: where collected items can be ingested.
+- [AIP-18](/docs/aip-18) COLLECTION: typed record collections, a different
+  concept.
+- [AIP-63](/docs/aip-63) BROWSER: site recipes (`recipe/v1`), a different
+  doctype.
