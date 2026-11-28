@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agentproto.sh/docs/aip-79/pickup.schema.json",
   "title": "collect.pickup/v1",
-  "description": "A link between an item and a later item that republishes or cites it.",
+  "description": "A link between an item and a later item that republishes or cites it. verified is true exactly for link, content_id and declared; link and content_id need evidence and evidence.rawRef; declared needs an excerpt, an outbound link or an outlet.",
   "type": "object",
   "properties": {
     "itemId": {
@@ -94,5 +94,148 @@
     "verified",
     "firstSeenAt",
     "measuredAt"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "link",
+              "content_id",
+              "declared"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verified": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "near_text",
+              "legacy_flag"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "verified": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "enum": [
+              "link",
+              "content_id"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ],
+        "properties": {
+          "evidence": {
+            "required": [
+              "rawRef"
+            ],
+            "properties": {
+              "rawRef": {
+                "minLength": 1
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "outboundLink"
+                ]
+              },
+              {
+                "required": [
+                  "excerpt"
+                ]
+              },
+              {
+                "required": [
+                  "similarity"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "declared"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "outboundLink"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "excerpt"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "outlet"
+            ],
+            "properties": {
+              "outlet": {
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      }
+    }
   ]
 }

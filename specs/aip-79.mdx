@@ -22,7 +22,7 @@ layer: memory
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-10](/docs/aip-10) (KNOWLEDGE: a collected item can be imported as a `knowledge.source/v1`, see §Bridge to AIP-10) |
 | Composes with | [AIP-18](/docs/aip-18) (COLLECTION: a different concept, see §Not to be confused with), [AIP-63](/docs/aip-63) (BROWSER: its `recipe/v1` is a site recipe, a different doctype) |
-| Doctypes | `collect.recipe/v1`, `collect.item/v1`, `collect.observation/v1`, `collect.actor/v1`, `collect.pickup/v1` |
+| Doctypes | `collect.recipe/v1`, `collect.item/v1`, `collect.observation/v1`, `collect.actor/v1`, `collect.pickup/v1`; run log shapes `collect.run/v1`, `collect.plan/v1`, `collect.task/v1`, `collect.sampling/v1`, `collect.raw-index/v1`, `collect.report/v1` |
 | Created | 2026-11-28 |
 | Packages (ref-impl) | `@agentproto/collect` (schemas, connector contract, engine, stores, HTTP and API transports), `@agentproto/collect-cli` (the `collect` binary). Both Apache-2.0. |
 | Schemas | `resources/aip-79/draft/*.schema.json` (generated from the reference zod schemas) |
@@ -121,9 +121,22 @@ below. A conforming **connector** satisfies §Connector. A conforming
 **reader** accepts the shapes below and applies the reader rules (for example
 the first-record-of-a-key rule). One program may be all three.
 
-JSON Schemas under `resources/aip-79/draft/` describe the property sets. They
-cannot express the cross-field rules; those are normative prose here and a
-validator MUST enforce them.
+JSON Schemas under `resources/aip-79/draft/` (one per doctype, with valid and
+invalid examples) encode the property sets and the cross-field rules a schema can
+express: a counter is not both in `metrics` and `missing`; a `rawValues` key is a
+`metrics` key; an audience reading has exactly one of `value` and `unknown`; the
+`verified` flag follows `method`; `link` and `content_id` pickups need evidence and
+a non-empty `evidence.rawRef`; a `declared` pickup needs an excerpt, an outbound
+link or an outlet. A validator MUST accept exactly the same records as the schemas
+plus the **semantic checks** no schema can express, which are normative prose
+here: a sampling band has `min` <= `max`; the rules of §Connector (What the
+connector supplies); and the id namespace of §Dedup.
+
+The five record shapes (recipe, item, observation, actor, pickup) are the
+interoperable core: every implementation MUST read and write them. The run log
+shapes (`run`, `plan`, `task`, `sampling`, `raw-index`, `report`) are MUST for an
+implementation that exports a store or resumes a run it did not write, and MAY be
+kept in any other form by one that does neither.
 
 Timestamps (`firstSeenAt`, `measuredAt`, window bounds) are RFC 3339 date-times
 with an offset. Fields marked *day or timestamp* (`postedAt`, `publishedAt`,
@@ -148,25 +161,25 @@ writer SHOULD NOT emit one.
 | `sinks` | array of string | Optional names of downstream consumers. Opaque here. |
 
 A `subject` is the label under which a query's results are filed. It is a
-topic the recipe author chose, not something the source asserts. An item
-found through a query MUST carry that label in `subjects` with provenance
-`query`.
+topic the recipe author chose, not something the source asserts. The connector
+that returns an item found through a query MUST add that label to the item's
+`subjects` with provenance `query`; the engine does not add it.
 
 A host that stores the recipe with a run MUST store it as it was when the run
-started, together with a hash of it (§Run provenance).
+started, with its defaults filled, together with a hash of it (§Run provenance).
 
 ### The collected item (`collect.item/v1`)
 
 | Field | Rule |
 |---|---|
-| `id` | Required, non-empty. Stable identity inside the store. When the source has a native id: `<source>:<nativeId>`. Otherwise `<source>:` followed by the lowercase hex SHA-256 of the canonical URL (§Dedup). |
-| `source` | Required. The source (usually the connector id). |
-| `sourceInstance` | Optional instance of the source. |
+| `id` | Required, non-empty. Stable identity inside the store, of the form `<source>:<rest>` (§Dedup, id namespace). With a native id: `<source>:<nativeId>`. Otherwise `<source>:` followed by the lowercase hex SHA-256 of the canonical URL. |
+| `source` | Required. The source; SHOULD equal the id prefix and the connector id. |
+| `sourceInstance` | Optional instance of the source (§Dedup, id namespace). |
 | `kind` | Required, one of `article`, `post`, `thread`, `submission`, `review`, `video`, `query`. A `submission` is an entry that points at something else (for example an aggregator entry linking to an article) and sets `links.target`. |
-| `url`, `canonicalUrl` | The URL as seen, and its canonical form. Both SHOULD be kept: the canonical form is a dedup key only. |
-| `contentId` | Optional content fingerprint (§Dedup). |
+| `url`, `canonicalUrl` | The URL as seen, and its canonical form (§Dedup). The engine computes `canonicalUrl` from `url` when absent. Both SHOULD be kept: the canonical form is a dedup key only. |
+| `contentId` | Optional content fingerprint (§Dedup). The engine computes it from `text` when absent. |
 | `contentGroupId` | Optional id of a near-duplicate group (§Dedup, optional). |
-| `subjects` | Array of `{ label, provenance, classifier? }`. `provenance` is `query`, `source_tag` or `classifier`; `classifier` (`{ name, version }`) is present when the provenance is `classifier`. An item MAY have no subject. |
+| `subjects` | Array of `{ label, provenance, classifier? }`. `provenance` is `query`, `source_tag` or `classifier`; `classifier` (`{ name, version }`) MUST be given by the connector when the provenance is `classifier` (the schema does not require it). An item MAY have no subject. |
 | `title`, `text`, `textTruncated`, `language`, `wordCount`, `format` | Content descriptors. `textTruncated` is true when `text` is not the whole text. |
 | `authorRef`, `submitterRef` | Refs of actors (§Actor). The author wrote it; the submitter posted it to the place where it was found. |
 | `publishedAt`, `postedAt` | Day or timestamp. Editorial date and platform date. |
@@ -198,21 +211,26 @@ connector declares which of these it supplies and what each counts
 (§Connector). A counter name means what the connector declares; this AIP
 does not claim two sources' `likes` are comparable.
 
-Rules, all MUST:
+Observation rules (all MUST):
 
 1. **Append-only.** A new reading is a new observation. An implementation MUST
    NOT overwrite or edit a stored observation. The history of a counter is
    the ordered list of its observations.
 2. **Missing is never zero.** A counter that was not read MUST be absent from
-   `metrics`. When the reason is known it SHOULD be listed in `missing`. A
-   counter MUST NOT appear in both `metrics` and `missing` of one observation.
-   A reader MUST NOT infer `0` from absence.
+   `metrics`. A counter MUST NOT appear in both `metrics` and `missing` of one
+   observation. A reader MUST NOT infer `0` from absence.
 3. **Raw values.** Every key of `rawValues` MUST also be a key of `metrics`:
    a displayed value belongs to a parsed number. The parsed number may be
    rounded or approximate (`"1.2K"` parsed as 1200). A consumer that needs
    the precision of the display reads `rawValues`.
-4. **Attribution.** An observation SHOULD carry `rawRef` so the reading can be
-   checked against the stored body.
+4. **Redo identity.** An observation written by an engine MUST carry the
+   `recordKey` of §Run provenance, and a reader MUST keep the first record of a
+   key.
+
+Recommendations (SHOULD):
+
+- When the reason a counter is missing is known, list it in `missing`.
+- Carry `rawRef`, so the reading can be checked against the stored body.
 
 ### The actor (`collect.actor/v1`)
 
@@ -271,7 +289,8 @@ Pickups are append-only, like observations.
 
 ### Connector
 
-A connector has a **declaration** and three functions.
+A connector has a **declaration** and three functions. Where this section says
+"the engine" it means the collector that runs connectors.
 
 #### Declaration
 
@@ -279,136 +298,235 @@ A connector has a **declaration** and three functions.
 |---|---|
 | `id` | Lowercase letters, digits and dashes, starting with a letter or digit. |
 | `version` | Non-empty string. A change in what `parse` outputs SHOULD change the version. |
-| `transports` | Ordered, at least one, no duplicates, from `api`, `http`, `browser`. The preference order: the engine tries them in this order. |
+| `transports` | Ordered, at least one, no duplicates, from `api`, `http`, `browser`. The preference order: the engine tries them in this order, among those it was given. |
 | `access` | `{ level: "none" }`, `{ level: "key", secret }` (needs the named secret) or `{ level: "session", site }` (needs a logged-in session on `site`). Default `none`. |
 | `capabilities` | Subset of `search`, `list`, `read-by-url`, `author-profile`, `re-observe`. |
-| `counters` | Array of `{ name, unit, scope, primary }`. `name` is from the counter vocabulary; `unit` says what is counted (`count`, `points`, `stars`); `scope` is `root` (the root message only) or `thread` (the whole thread); `primary` marks the source's own main counter. At most one counter is primary and a name appears once. |
-| `pace` | `{ delayMs (default 0), maxTasksPerRun? }`. `delayMs` is the minimum interval between two requests to one host. |
-| `ext` | Optional schema for the `ext` of the items it returns. A parsed item whose `ext` fails it MUST be rejected. |
+| `counters` | Array of `{ name, unit, scope, primary }`. `name` is from the counter vocabulary; `unit` says what is counted (`count`, `points`, `stars`); `scope` is `root` (the root message only) or `thread` (the whole thread); `primary` marks the source's own main counter (default false). At most one counter is primary and a name appears once. |
+| `pace` | `{ delayMs (default 0), maxTasksPerRun? }`. `delayMs` is the minimum interval between two requests to one host. `maxTasksPerRun` is the per-run task budget unless the recipe sets `caps.perConnector`, which takes precedence (§Run provenance, Cap accounting). |
+| `ext` | Optional schema for the `ext` of the items it returns. |
 
 A declaration that breaks a rule above MUST be refused when the connector is
-defined, naming the connector. A name or id MUST NOT reveal or embed a
-credential. A connector does not hold secrets: it names them (`access.secret`)
-and the engine's secrets port supplies them.
+defined (construct time), naming the connector. A connector does not hold
+secrets: it names them (`access.secret`) and the engine's secrets port supplies
+them. `access.level: "session"` is declarative: the engine does not check that a
+session exists; the transport that carries it does.
 
 A future revision may add a declaration of how a `session`-level connector
 checks that its session is still valid. It is not part of `collect/v1`.
 
 #### The three functions
 
-1. `plan(recipe, sources)` returns the tasks for the recipe's sources that
+1. `plan(recipe, sources)` returns the root tasks for the recipe's sources that
    name this connector. It MUST be **deterministic**: the same recipe gives
    the same tasks with the same ids, in the same order, and it MUST NOT do
-   I/O. A task id is unique within its connector. A task is `{ id, kind?,
-   params }` with `params` plain JSON. A task of `kind: "read"` fetches one
-   item by URL.
+   I/O. A task is `{ id, kind?, params }` with `id` non-empty and unique
+   within its connector, and `params` plain JSON. A task id seen twice in a
+   plan is kept once (the first). A task of `kind: "read"` fetches one item by
+   URL and is never sampled.
 2. `fetch(task, transport, context)` is the **only phase that touches the
    network**. It returns `{ raws, tasks? }`: the raw bodies (each with url,
-   file extension, bytes, optional HTTP status, optional `challenge` flag) and
-   follow-up tasks (next page, linked article, author profile). It uses the
-   transport the engine gives it, never one of its own. Its follow-up tasks
-   MUST be deterministic given the raws.
+   file extension, bytes, optional HTTP status, optional `challenge` flag set
+   when the page is a verification page) and follow-up tasks (next page,
+   linked article, author profile). It MUST use the transport the engine gives
+   it, and it MUST NOT put a secret value in a raw it returns, a follow-up task
+   or a record. Its follow-up tasks MUST be a deterministic function of the
+   raws it fetched. A follow-up whose key (`<connector>/<task id>`) is already
+   known in the run is ignored.
 3. `parse(input)` turns **one stored raw** into `{ items, observations,
-   actors, pickups }`. It MUST be **pure**: a function of the stored bytes and
-   the task only, with no clock, no randomness and no I/O, so that parsing a
-   stored raw again gives the same records. The engine fills what it can
-   compute (item id from the canonical URL, `contentId`, `firstSeenAt`,
-   `measuredAt`, provenance) when the connector leaves it out.
+   actors, pickups }`. It MUST be **pure**: a function of its input only. The
+   input is exactly: the connector id; the task; and, for the raw, its store
+   ref, URL, extension, bytes, HTTP status (if any), the fetch time
+   (`fetchedAt`) and the transport name. `parse` MAY read any of those and
+   nothing else: no clock, no randomness, no I/O, no other raw, no state kept
+   between calls. The same input MUST give the same output, so that parsing a
+   stored raw again (replay) gives the same records.
 
-A conforming engine MUST store every raw before parsing it, and MUST validate
-every record of a task against the shapes above before writing any of them:
-a task writes all its records or none.
+#### What the connector supplies, what the engine fills
+
+The engine fills what the connector leaves out, and then validates the whole
+record against the shapes above:
+
+| Record | Defaults the engine applies | The connector MUST |
+|---|---|---|
+| item | `id` = `<source>:` + SHA-256 hex of the canonical URL when the item has a URL and no `id`; `canonicalUrl` from `url`; `contentId` from `text` (§Dedup); `firstSeenAt` = fetch time; `runId`; the raw's ref added to `rawRefs` | supply an `id` or a `url`; give `id` the form `<source>:<rest>` (§Dedup, id namespace); give dates only as the source states them (never the collection time as `postedAt`); label each subject with its true provenance, and give `classifier` (`{ name, version }`) on every subject whose provenance is `classifier`; add a `query`-provenance subject for the recipe query that found the item |
+| observation | `measuredAt` = fetch time; `transport`, `rawRef` (the connector's values win); `runId`, `taskId`, `recordKey` (the engine's values always win) | name only counters it declares; put an unread counter in `missing`, never `0` |
+| actor | none | give `ref` the same `<source>:<rest>` form as an item id |
+| pickup | `firstSeenAt`, `measuredAt` = fetch time; `evidence.rawRef` = the raw's ref (the connector's wins); `runId`, `taskId`, `recordKey` | set `verified` consistently with `method` (§The pickup) |
+
+Validation happens twice: the declaration at **construct time**, and every
+record at **ingest**. If a connector declares `ext`, an item whose `ext` fails
+it is a validation failure.
 
 #### Ingest
 
-Per task, a conforming engine MUST: store the raws, parse them, validate the
-whole result, apply sampling (§Sampling), dedup (§Dedup), write items, then
-observations, actors and pickups, then mark the task `done`. Observations and
-pickups MUST carry `runId`, `taskId` and a `recordKey`. A connector that has
-no usable transport is `skipped` and the run goes on.
+Per task, a conforming engine MUST:
+
+1. store every raw of the task, then parse them in order;
+2. validate every record of every raw, and every follow-up task;
+3. if any step 2 validation or `parse` fails: record the task `failed` with
+   cause `parse` and write **none** of that task's records. The raws stay stored
+   (they were stored first, so the failure can be investigated and replayed);
+4. otherwise, in plan order (§Sampling, Order guarantee): sample, dedup, then
+   write items, item links, observations, actors and pickups, then the
+   follow-up tasks, then mark the task `done` with its counters.
+
+The "all or none" guarantee of step 3 covers **validation and parse failures
+only**. Step 4 is **not transactional**: it is a sequence of separate writes. A
+crash or an I/O error between them leaves a partial commit and a task that is
+not `done`; a store failure stops the run with an error and the run stays
+resumable. A partial commit is safe to redo because of `recordKey`
+(observations and pickups) and the seen index (items); actors may be written
+again identically, and a consumer MUST tolerate a repeated identical actor
+record.
+
+> **Reference implementation note (informative).** Parsing and validation run in
+> parallel across tasks; only sampling, dedup and writes go through one
+> serialised queue.
 
 ### Transport
 
-A connector's `fetch` receives one of three transports. The contracts are
-interfaces; the shapes are informative, the behaviour below is normative.
+A connector's `fetch` receives one of three transports. The method shapes below
+are informative; the behaviour is normative.
 
-- **`http`**: a plain request with a response `{ status, headers, body, url }`
-  (`url` is the final URL after redirects). It sends no credentials of its own.
+- **`http`**: a plain request answered by `{ status, headers, body, url }`
+  (`url` is the final URL after redirects). It adds no credential of its own.
 - **`api`**: the same request interface, with authentication added from the
-  secrets port. A missing or empty secret fails before any request with a
-  *missing secret* error. The secret value MUST NOT appear in a stored body,
-  header, event, report, error message or URL; every occurrence (raw,
-  percent-encoded, form-encoded) is replaced by `[redacted]`. A secret in the
-  query string is removed from the URL that is returned.
+  secrets port. A missing or empty secret MUST fail before any request, with a
+  *missing secret* error that names the secret and never its value.
 - **`browser`**: drives a real page the transport opened itself. Operations:
-  open a background page, evaluate a script, fetch from inside the page
-  (same origin), scroll, wait for a selector or predicate, close.
+  open a background page, evaluate a script, fetch from inside the page (same
+  origin), scroll, wait for a selector or predicate, close.
 
-**HTTP policy** (every network transport): requests have a timeout and a size
-cap (a 2xx body over the cap is a failure of cause `http`, not retried, no
-fallback). Retries on network errors, 429 and 5xx use exponential backoff and
-jitter and MUST honour `Retry-After` (seconds or an HTTP date) within a bound;
-an unsafe method (POST, PATCH) MUST NOT be retried unless enabled. Redirects
-are followed one hop at a time; credential headers MUST be dropped when a hop
-changes origin, and a request whose credential is in the URL MUST refuse a hop
-that leaves the origin. The engine MUST pace requests to one host (a FIFO gate
-per host shared by all connectors, using `pace.delayMs`).
+#### Requirements on the `http` and `api` transports
 
-**Failure classification and fallback.** The engine tries a task's transports
-in the connector's order. A failure carries a cause: `blocked`, `empty`,
-`network`, `http`, `challenge`, `parse`, `other`. The rules, evaluated in this
-order:
+These bind a transport that offers the `http` or `api` name. A custom transport
+that does not follow them MUST NOT use those names. Numbers are the reference
+defaults, all configurable, and are informative.
 
-1. A **challenge** wins over everything else (see below).
-2. A non-2xx status decides: **401, 403 and 429 fall back** to the next
-   transport (cause `blocked`); any other non-2xx status is a final failure of
-   cause `http`.
-3. A 2xx response with an **empty body** (cause `empty`) falls back.
-4. A thrown cause `blocked` or `empty` falls back.
-5. A **network** failure (DNS, reset, TLS, timeout, abort) is final: it does
-   not fall back.
-6. A missing secret is not a failure: the engine goes to the next declared
-   transport, and when none remains the task is `skipped` with a reason that
-   names the secret (`missing_secret:<NAME>`) and never its value.
+- **Timeout and size cap.** Each request has a timeout (30 s) and a body size
+  cap (10 MiB). A 2xx body over the cap is a failure of cause `http` with the
+  response status, not retried, and does not fall back: a bigger page is not a
+  transport problem. A non-2xx body is truncated to the cap and kept.
+- **Retries.** A network error, a 429 and a 5xx are retried (3 attempts in all)
+  with exponential backoff and jitter (first step 500 ms, steps capped at 10 s).
+  POST and PATCH MUST NOT be retried unless the transport is configured to.
+- **`Retry-After`** (a non-negative integer of seconds, or an HTTP date;
+  anything else is ignored) is honoured on **429 and 503** and replaces the
+  backoff for that wait. A wait longer than the bound (30 s) is not waited: the
+  request is abandoned at once with cause `http` and the response status. Only a
+  429 then falls back (§Failure classification); a 503 is final.
+- **Redirects** are followed one hop at a time (at most 10); the response `url`
+  is the final one. Credential headers (`Authorization`, `Cookie`,
+  `Proxy-Authorization` and any header the transport marked as a credential)
+  MUST be dropped when a hop changes origin. A request whose credential is in
+  the URL (query authentication) MUST refuse a hop that leaves the origin, with
+  cause `blocked`. A redirect that turns a POST into a GET drops the body.
+- **Pacing.** A transport SHOULD pace sends to one host (1 s apart by default)
+  at the send boundary, so that every retry and every redirect hop is paced, not
+  only the first send. The engine separately gates the *start* of each request
+  a task makes through `fetch` to one host with the connector's `pace.delayMs`;
+  the two gaps overlap (the later deadline wins) and do not add up. Retries and
+  redirect hops never go back through the engine, so only the transport's own
+  limiter paces them.
+- **API secrets.** The `api` transport MUST remove its own secret from what it
+  returns: every occurrence (raw, percent-encoded, form-encoded) is replaced by
+  `[redacted]` in the body bytes and headers of responses and in the message,
+  URL and body of its errors; a query-parameter secret is removed from the
+  returned `url`.
 
-When no transport remains the task fails with the cause of the last attempt.
-Every fallback MUST be recorded (from, to, count) in the run report. A raw is
-kept for a failure that returned a body, so that it can be inspected.
+The browser transport has no network policy of its own beyond the rules in
+§Browser rules.
 
-**Challenge pages.** A verification or challenge page is a page that asks the
-visitor to prove they are human. A transport reports one only on real evidence
-(a machine-readable mitigation header, or a 403/429/503 status together with
-an interstitial marker, or a page that is nothing but the interstitial); a
-normal page that embeds a widget or quotes the phrase is content. Heuristics
+#### Failure classification and fallback
+
+The engine tries a task's transports in the order of the connector's
+`transports`, restricted to those it was given. A failure has a cause: `blocked`,
+`empty`, `network`, `http`, `challenge`, `parse`, `other`. The engine
+MUST apply these rules.
+
+**Before any task starts.** A connector with `access: { level: "key" }` whose
+secret is missing or empty is **skipped as a whole**, reason
+`missing_secret:<NAME>`: none of its tasks is fetched (its `plan` still runs
+and the plan is written; on a new run it has no task records; on resume its
+tasks are recorded `skipped`). A connector with no usable transport (none of its
+declared transports provided) is skipped the same way. A connector that is not
+registered is skipped. The run goes on for the others.
+
+**During a task**, per attempt:
+
+1. A request-level *missing secret* (the `api` transport could not find its
+   secret) is not a failure: the engine moves to the next usable transport
+   (recording the escalation with cause `missing_secret`), and when none remains
+   the task is `skipped` with reason `missing_secret:<NAME>`.
+2. If `fetch` returns raws, each raw is classified, in this order: a raw flagged
+   `challenge` is a challenge; else its status decides (**401, 403 and 429**
+   fall back, cause `blocked`; any other non-2xx status is final, cause `http`);
+   else a raw with **zero bytes** (whatever its status, or none) falls back,
+   cause `empty`. A `fetch` that returns **no raw at all** falls back, cause
+   `empty`.
+3. For several raws: a **challenge wins wherever it appears** among them (the
+   browser kind first); otherwise the **first failing raw in order** decides.
+4. If `fetch` throws a transport error: a challenge wins; otherwise a non-2xx
+   status decides as in 2 (a thrown cause `http` with status 429 is recorded as
+   `blocked` and falls back); otherwise a thrown cause `blocked` or `empty`
+   falls back; `network` (DNS, reset, TLS, timeout, abort) is **final**; `http`
+   without a fallback status is final.
+5. **Parse failures and any error that is not a transport error are terminal**
+   (causes `parse` and `other`): no fallback.
+6. Every fallback MUST be recorded (from, to) on the task and counted in the
+   run report. A body returned with a failure is kept as a raw, with the failure
+   cause in the index.
+7. When no transport remains the task fails with the cause of the last attempt.
+
+#### Challenge pages
+
+A verification or challenge page asks the visitor to prove they are human. A
+transport reports one only on real evidence (a machine-readable mitigation
+header; or a 403, 429 or 503 status together with an interstitial marker; or a
+page that is nothing but an interstitial); a normal page that embeds a widget or
+quotes the phrase is content, and non-HTML content is never flagged. Heuristics
 that miss a challenge are tolerated; heuristics that flag content are not.
 
 - Seen by `http` or `api`: the task moves to the next transport, or fails with
   cause `challenge` when none remains.
-- Seen by the `browser`: a **hard stop**. The raw is kept. There is **no
-  fallback and no retry**. The engine MUST NOT start any new request for that
-  connector for the rest of the run, MUST abort that connector's requests that
-  are in flight, and MUST record its queued and late tasks as `skipped` with
-  reason `challenge`. The run continues for other connectors. An
-  implementation MUST NOT attempt to solve, bypass or wait out a challenge.
+- Seen by the `browser`: a **hard stop for that connector** (MUST). The raw is
+  kept. There is **no fallback and no retry**. The engine MUST NOT start any
+  new request for that connector for the rest of the run, MUST **signal
+  cancellation** to the connector's in-flight work (a connector that ignores the
+  signal cannot be forced), and MUST record the connector's queued tasks as
+  `skipped` with reason `challenge`. The task that met the challenge is `failed`
+  with cause `challenge`. The run continues for other connectors.
+- What the hard stop does **not** promise: a task that was already in flight may
+  still finish and be recorded (as `failed` if it returns a failure of its own,
+  or `skipped` with reason `challenge` if it was aborted or reaches its commit
+  after the stop); and a commit already being written when the stop occurs
+  completes. After the stop, no new sampling, writes or follow-up tasks for that
+  connector begin.
+- An **explicit resume** retries the tasks of a stopped connector (`failed` and
+  `skipped` alike): the stop does not carry over. A resumed run starts a new
+  attempt, which the same rules can stop again.
+- An implementation MUST NOT attempt to solve, bypass or wait out a challenge.
 
-**Browser rules (read-only).** The browser transport MUST be read-only. It
-touches only pages it opened itself, never a page the user already had. It
-MUST NOT submit forms, post, send, purchase, or otherwise mutate state on the
-source, and its interface offers no operation to click or type. Requests a
-page makes by itself are outside the engine's pacing, so the browser lane is
-serialised (one browser task at a time) and paced by `pace.delayMs` on each
-open and in-page fetch.
+#### Browser rules
 
-**Scheduling.** The engine runs api and http attempts in a bounded pool of
-`workers`, and the browser in a lane of one. Each attempt is queued in the lane
-of its own transport, so a fallback moves a task between lanes. Start order is
-guaranteed inside a lane by the global order key (connector index in the recipe,
-plan index, then follow-up depth and index); there is no order across the
-two lanes.
+The browser transport MUST be read-only. It touches only pages it opened
+itself, never a page the user already had. It MUST NOT submit forms, post, send,
+purchase or otherwise mutate state at the source, and its interface offers no
+operation to click or type. Requests a page makes by itself are outside the
+engine's pacing, so the browser lane runs one task at a time and is paced by the
+connector's `pace.delayMs` on each page open and each in-page fetch.
+
+#### Scheduling
+
+The engine runs `api` and `http` attempts in a bounded pool of `workers`, and
+the browser in a lane of one. Each attempt is queued in the lane of its own
+transport, so a fallback moves a task between lanes. Start order inside a lane
+follows the global order key (connector index in the recipe, plan index, then
+follow-up depth and index); there is no order across the two lanes.
 
 ### Sampling
 
-`recipe.sampling` thins the candidate items a listing or search task returns.
+`recipe.sampling` thins the candidate items that a task's `parse` returns.
 Tasks of kind `read` are never sampled. Without `sampling` nothing changes.
 
 ```yaml
@@ -423,146 +541,309 @@ sampling:
 
 | Field | Rule |
 |---|---|
-| `bands` | Array of `{ metric?, min?, max?, quota? }`. `metric` is a counter (default: the connector's primary counter). `min` and `max` are inclusive and either may be absent; `min` MUST NOT exceed `max`. `quota` is the most candidates the band keeps. |
+| `bands` | Array of `{ metric?, min?, max?, quota? }`. `metric` is a counter (default: the connector's primary counter). `min` and `max` are inclusive and either may be absent; `min` MUST NOT exceed `max` (a semantic check no JSON Schema expresses). `quota` is the most candidates the band keeps. |
 | `keepMissingMetric` | When a candidate has no value for any band's counter: drop it as `no_metric` (default) or, if true, keep it outside every band. |
 | `perDomainCap` | Positive integer. Most kept items per host. |
-| `seed` | Integer. Makes any forced choice deterministic. |
+| `seed` | Integer. Makes a forced choice reproducible. |
 
-For each candidate, in this order:
+Rules a conforming engine MUST satisfy:
 
-1. **Bands.** The candidate falls in the first band whose range holds its
-   counter, read from the observations of the same parse. No value for a band
-   counter: `no_metric` (or kept, see above). A value that fits no band:
-   `out_of_bands`. A full band: `band_quota`.
-2. **Per-domain cap.** The host is the lowercase host with a leading `www.`
-   removed, taken from the item's canonical URL; for a `submission` it is the
-   host of `links.target` when that is a URL, else of the first outbound link,
-   so a submission counts against the article's site and not the aggregator's.
-   Beyond the cap: `domain_cap`. A candidate that fails one rule MUST NOT use
-   the quota or cap of the other.
-3. **Seed.** When a quota or cap forces a choice, the choice MUST be a
-   function of the recipe, the seed and the candidates only, and MUST NOT
-   depend on the order in which the connector listed them (sort by stable id
-   first, then shuffle with a seeded generator; the reference uses
-   mulberry32). Without a seed, the first seen in plan order is kept.
+1. **Bands, then per-domain cap.** A candidate falls in the first band whose
+   counter it has and whose range holds that counter. With no value for any
+   band counter: dropped as `no_metric` (or kept if `keepMissingMetric`). With a
+   value that fits no band: `out_of_bands`. Over a band's `quota`:
+   `band_quota`. Over `perDomainCap` for its host: `domain_cap`. A candidate that
+   fails one rule MUST NOT use the quota or cap of the other. For a `submission`
+   the host is that of the article it points to (`links.target`, else the first
+   outbound link), not the aggregator's.
+2. **Determinism.** Decisions MUST be deterministic for a given recipe, seed and
+   candidate set: they MUST NOT depend on the order in which the connector
+   listed the candidates, nor on which request finished first. With a seed, a
+   forced choice is a function of the seed, the task and the set of candidate
+   ids. Without a seed, the first candidate listed wins.
+3. **Order guarantee.** Fetching and parsing MAY run in parallel, but outcomes
+   MUST be committed (sampled, deduplicated, written) strictly in plan order (a
+   follow-up task right after its parent), so that decisions do not depend on
+   the worker count or on latency. A terminal failure or a skip releases a
+   task's turn; a task in transport fallback keeps it. `lookahead` bounds how
+   many tasks may be fetched or held ahead of the commit cursor.
+   *Limit.* This makes decisions over the **admitted** candidates equal to those
+   of a one-worker run. It does not make the admitted set equal: caps (which
+   task is the last to start under `caps`), a challenge stop, a cancellation or a
+   crash can change which tasks run, and so which candidates exist.
+4. **Known items are not sampled.** An item that already exists in the store
+   (same id, or same canonical URL) uses no quota or cap, is never dropped
+   by sampling, and gets its new observation as usual.
+5. **Journal.** Every distinct candidate MUST get exactly one decision line in
+   the run log (shape `collect.sampling/v1`), written before any counter moves:
+   `candidate` (the item id), `decision` (`kept` or `dropped`), `rule` when
+   dropped (`no_metric`, `out_of_bands`, `band_quota`, `domain_cap`), `band`,
+   `url`, `domain`, `seed`, `connector`, `taskId` (`<connector>/<task id>`) and
+   `at`. A dropped candidate writes no item, observation, pickup or seen key,
+   and no actor that only it referenced. The report adds, per connector,
+   `sampled: { candidates, kept, dropped: { <rule>: n } }`. A decision already in
+   the journal MUST be reused on resume and the counters rebuilt from it.
+6. **Several ids, one URL.** Repeated ids and ids sharing one canonical URL are
+   one candidate: one decision, applied to all its members.
 
-Quotas, caps and the seed are per connector.
+#### Reference algorithm (informative)
 
-**Order guarantee.** Fetching and parsing MAY run in parallel, but results
-MUST be committed (sampled, deduplicated, written) strictly in plan order, a
-follow-up task right after its parent, so that the kept set does not depend on
-the worker count or on latency: it equals that of a one-worker run. A terminal
-failure or a skip releases its turn; a task in transport fallback keeps it.
-`lookahead` bounds how many tasks may be fetched or held ahead of the commit
-cursor.
+Another implementation MAY choose differently as long as the rules above hold;
+this is what the reference does, so that two implementations can be compared.
 
-**What is sampled.** An item that already exists in the store (same id, or
-same canonical URL) is known: it is not sampled, uses no quota or cap, and its
-new observation is written as usual. Among new candidates, a repeated id and
-several ids sharing one canonical URL are one candidate, decided on the member
-with the highest counter (ties: the smaller URL, then the smaller id).
-
-**Audit.** Every distinct candidate MUST get exactly one decision line in the
-run log (`kept` or `dropped`, with the rule, the band, the domain, the seed,
-the task and the time), written before any counter moves. A dropped candidate
-writes no item, observation, pickup or seen key, and no actor that only it
-referenced. The run report adds, per connector, `sampled: { candidates, kept,
-dropped: { <rule>: n } }`. On resume the counters are rebuilt from the decision
-lines and a decision already taken is reused.
+- **Counter values.** A candidate's value for a counter is the first numeric value
+  for it in the observations of the same parse that name the item.
+- **Grouping.** Candidates are grouped by id; two groups sharing a candidate URL
+  (the item's canonical URL, else its URL) merge. A group's **representative** is
+  its member with the highest *rank*, ties broken by the smaller URL (a
+  candidate with no URL sorts last), then the smaller id (UTF-16 code unit
+  order). The *rank* of a candidate is its value of the first band counter it has
+  a value for, else of the primary counter, else minus infinity. The decision is
+  taken on the representative and applied to the whole group.
+- **Order of decisions.** The groups that are not already items are ordered by
+  the representative's id sorted ascending, then shuffled with a Fisher-Yates
+  shuffle (from the last index down, `j = floor(rnd() * (i + 1))`) driven by
+  `mulberry32((seed XOR fnv1a32(batchKey)) >>> 0)`, where `batchKey` is the task
+  key `<connector>/<task id>` and `fnv1a32` is the 32-bit FNV-1a hash over the
+  string's UTF-16 code units. Without a seed the order is the order of first
+  appearance in the listing. Decisions are taken in that order against counters
+  that include the earlier tasks of the connector.
+- **Host.** The lowercase `hostname` of the URL (WHATWG parsing, no port), with
+  one trailing dot and a leading `www.` removed; no public-suffix list. A
+  candidate with no host counts against no domain cap.
+- **Quota and cap counters** are per connector and count kept candidates.
 
 ### Dedup
 
-An implementation MUST keep one item per identity, and MUST NOT write a
-second item for a key it has already seen. Keys, from the strongest:
+An implementation MUST keep one item per identity and MUST NOT write a second
+item for a key it has already seen. Keys, from the strongest:
 
-1. **Native id.** `<source>:<nativeId>`. A native id given as a number MUST be
-   a safe integer; larger ids MUST be passed as strings.
-2. **Canonical URL.** The dedup key of a page without a native id (and a
-   second key for one that has an id). The canonical form of an http(s) URL
-   has: scheme and host in lowercase (the path keeps its case), no
-   credentials, no fragment, no default port, tracking parameters removed
-   (the `utm_` prefix, and click identifiers such as `fbclid`, `gclid`,
-   `msclkid`, `mc_cid`, `igshid`; `si` only on video-site hosts), the remaining
-   parameters ordered by name (the order of a repeated name is kept), and no
-   trailing slash. Anything that is not an absolute http(s) URL is returned
-   trimmed and unchanged. The original URL MUST be kept next to it, and the
-   canonical form is computed from the final URL: redirects are not followed
-   by the function.
-3. **Content fingerprint.** `contentId` is the lowercase hex SHA-256 of the
-   text after Unicode NFKC normalization, lowercasing, replacing runs of
-   punctuation and symbols by a space, collapsing whitespace and trimming. Text
-   that normalizes to nothing has no `contentId`, so unrelated empty items never
-   share one. The same text under two URLs yields **two items that share one
-   `contentId`**: a content match is a signal, not a merge.
+1. **Native id.** The item `id`.
+2. **Canonical URL.** `canonicalUrl`, the key for a page that has no native id
+   and a second key for one that has.
+3. **Content fingerprint.** `contentId`, an exact-text signal.
 4. **Near-duplicate grouping** (`contentGroupId`) is OPTIONAL and reserved:
    `collect/v1` defines the field and no algorithm. An implementation that
-   fills it SHOULD record the method on the item (`ext`) and MUST NOT treat a
-   near duplicate as a verified pickup (§The pickup).
+   fills it SHOULD record the method in `ext` and MUST NOT treat a near
+   duplicate as a verified pickup.
 
-The **seen index** maps each key (`id:`, `url:`, `content:` prefixed) to the item
-that owns it. Observations, links and pickups that name an item under an
-alias MUST be resolved to the owner. A repeat is counted as a duplicate in
-the report and still contributes its observation.
+**Id namespace.** An item id and an actor ref have the form `<source>:<rest>`.
+The `<source>` is the text before the **first** colon: it MUST be 1 or more
+characters of letters, digits, `.`, `_` and `-`, starting with a letter or a digit,
+and MUST NOT contain `..`; stores file records by it. `<rest>` is free (it may
+contain colons). The source SHOULD be the connector id, and the engine's
+coverage matches a source to a connector's primary counter by `item.source`.
+A native id given as a number MUST be a safe integer; larger ids MUST be given as
+strings. The id of an item without a native id is `<source>:` followed by the
+lowercase hex SHA-256 of its canonical URL. A connector that serves several
+instances of one source (`sourceInstance`) shares one `<source>` prefix, so it
+MUST make `<rest>` unique across its instances (for example by including the
+instance in it): two instances MUST NOT produce the same id for different items.
+
+**Canonical URL, baseline** (`canonicalUrl(input)`):
+
+1. Trim the input. Parse it with the WHATWG URL algorithm. If it is not an
+   absolute URL, or its scheme is not `http` or `https`, return the trimmed
+   input unchanged.
+2. Empty the fragment, the username and the password. Remove the port when it is
+   the scheme's default. The scheme and host are those the parser gives
+   (lowercase); the path keeps its case.
+3. Drop every query parameter whose name, compared case-insensitively, starts
+   with `utm_` or is one of the **closed list**: `fbclid`, `gclid`, `dclid`,
+   `gbraid`, `wbraid`, `msclkid`, `yclid`, `twclid`, `ttclid`, `mc_cid`, `mc_eid`,
+   `ref_src`, `ref_url`, `igshid`, `_hsenc`, `_hsmi`, `mkt_tok`.
+4. Sort the remaining parameters by name (comparison of UTF-16 code units),
+   **stably**: the relative order of a repeated name is kept, so `?a=2&a=1` and
+   `?a=1&a=2` are different keys.
+5. Serialise the query with the `application/x-www-form-urlencoded` serialiser
+   (the one `URLSearchParams.toString()` implements); emit `?` only when the
+   query is not empty.
+6. Remove all trailing slashes from the path; a path of `/` becomes empty, so
+   `https://example.com/?a=1` is `https://example.com?a=1`.
+7. The result is `scheme://host[:port]path[?query]`. It is a dedup key only: the
+   original URL MUST be kept next to it, and the function does not follow
+   redirects, so the caller passes the final URL.
+
+Two implementations that follow these steps produce the same key for the same
+input. A deployment MAY add a **profile**: extra, named, source-specific
+stripping applied before step 3. A profile is not part of `collect/v1`, and
+keys from different profiles MUST NOT be mixed in one store.
+
+> **Non-normative profile (video hosts).** The reference also removes the `si`
+> share parameter, but only on the hosts of a video site (`youtube.com`,
+> `youtu.be`, with `www.`, `m.` and `music.` prefixes ignored), because on other
+> hosts `si` can carry meaning. A store that uses it MUST record that it does.
+
+**Content fingerprint.** `contentId` is the lowercase hex SHA-256 of the UTF-8
+bytes of the normalised `text`: Unicode NFKC, lowercase, every run of punctuation
+and symbol characters (Unicode categories P and S) replaced by one space,
+whitespace runs collapsed to one space, trimmed. Text that normalises to
+nothing has no `contentId`, so unrelated empty items never share one. The same
+text under two URLs gives **two items that share one `contentId`**: a content
+match is a signal, not a merge.
+
+**Seen index.** The seen index maps each key (`id:<id>`, `url:<canonical URL>`,
+`content:<contentId>`) to the item that owns it. A key MUST NOT contain a
+newline or a tab. A new item whose id or canonical URL is already owned is a
+duplicate: it writes no item, it is counted as a duplicate in the report, and
+the owner receives its observations, links and pickups (an alias is resolved to
+its owner). A match on the canonical URL records the new id as an alias of the
+owner. A `contentId` match does not merge.
 
 ### Run provenance
 
 A run MUST leave enough to answer "where did this number come from" and to
 resume.
 
-**Raws.** Every fetched body MUST be stored as received, content-addressed
-by the SHA-256 of its bytes, and indexed with: URL, fetch time, HTTP status,
-file extension, byte count, transport, `runId`, the id of the task that
-fetched it (`<connector>/<task id>`), and the failure cause when the fetch
-failed. A body of a failed fetch is kept when there is one. The same bytes for the
-same connector and period land on the same address and are stored once; the
-index line is appended on every fetch. An item's `rawRefs` and an
-observation's `rawRef` point at these refs. A store MAY compress raws.
+**Raws.** Every fetched body MUST be stored **as the engine received it from the
+transport**, that is, after any redaction the transport applied (the `api`
+transport redacts its secret; the engine does not rewrite bodies). Each is
+addressed by the lowercase hex **SHA-256 of the bytes as stored**, and indexed
+(`collect.raw-index/v1`) with: the store ref, connector, hash, extension, byte
+count, URL, fetch time, HTTP status, transport, `runId`, the task key
+(`<connector>/<task id>`) of the task that fetched it, and the failure cause when
+the fetch failed. The index line is appended on every fetch, failures included,
+and a body returned with a failure is kept. A ref is opaque to consumers. The
+**address** of a body is a function of the connector, the month (UTC) of the
+fetch time, the hash and the extension: the same bytes, extension and connector
+in the same month share one address and are stored once; the HTTP status, the
+URL and the transport are **not** part of it. An item's `rawRefs` and an
+observation's `rawRef` point at these refs.
 
-**The run record.** At start a run MUST write: its id; the recipe as it was
-and the hash of that recipe; the root plan, written whole and atomically
-before any task runs. A task log records, per task, its status
-(`pending`, `started`, `done`, `failed`, `skipped`), transport, reason or
-failure cause, global order, its counters (items, new items, duplicates,
-observations, metric values, duration), the escalations it went through, and the task
-itself (so the run can be rebuilt from the log alone). The last line for a
-task id is its current state. The engine MUST record a task start before it
-fetches, so that a crash after a start is visible and still charges the caps.
-An event log and a final **run report** (per connector: status `ok`, `partial`,
-`failed` or `skipped`; task counts; new items; observations; duplicates;
-failures by cause; escalations; duration; sampling summary; coverage) are kept.
+**Redaction scope.** The engine removes the values of secrets it resolved
+through its secrets port (those of 4 or more characters, in raw, percent-encoded,
+form-encoded and JSON-escaped forms) from events, task records, the plan, the
+report, `onEvent` payloads and the message of a run error. It does **not** rewrite
+raws, items, observations, actors or pickups. A connector and a custom transport
+MUST sanitise their own outputs: no secret in a raw, a URL, a task `params` value
+or a record. The `api` transport redacts its own (§Transport).
 
-**Record keys.** Each engine-written observation and pickup carries a
-`recordKey`: a hash of the run id, the task, the raw hash and the position in
-the parse output. A reader MUST keep the first record of a key and drop later
-ones, so that a task redone after a crash that fetched the same bytes does not
-double-count, while distinct readings with equal values are all kept. A page
-whose bytes changed is a new raw and a new reading.
+**The run record.** At start a run MUST write, in this order of importance:
 
-**Resume.** `resume(runId)` MUST reload the frozen recipe, the plan and the
-task log (replanning from the frozen recipe if no plan was written); MUST NOT
-fetch again a task that is `done`; MUST redo `pending`, `failed`, `skipped` and
-`started` tasks in their recorded global order; and MUST restore the caps from
-the task states, so that a retried failed task takes no new budget.
+- the **run record** (`collect.run/v1`): the run id, the creation time, the
+  recipe **as parsed with its defaults filled** (so `workers` is 8 if it was
+  omitted and a source's `queries` is `[]` if it was omitted), and the **recipe
+  hash**: the lowercase hex SHA-256 of the UTF-8 text of that defaulted recipe
+  serialised as JSON with object keys sorted ascending at every level and
+  undefined values omitted, no whitespace; and optionally the connector modules
+  the run was started with;
+- the root **plan** (`collect.plan/v1` entries), written whole and atomically
+  before any task runs: per task, the key `<connector>/<task id>`, the
+  connector, the order (`[connector index in the recipe, plan index]`) and the
+  task payload (`{ id, kind?, params }`).
 
-**Cap accounting.** `caps.perConnector` and `caps.total` count task starts. A
-task start is charged once and a crash after the start still counts.
+The **task log** (`collect.task/v1`) is an append-only list of task states. The
+last line for a task key is its state. A task is `pending`, `started`, `done`,
+`failed` or `skipped`. A line carries: the key, the connector, the status, the
+transport, a `reason` (skip reason, or failure message), a `cause` for a failure,
+the global order (an array of integers; a follow-up appends its index to its
+parent's order), the counters of what the task did (items, new items, duplicates,
+observations, metric values, duration), the escalations, the task payload (so the
+run can be rebuilt from the log alone) and the time. Event lines (type, time,
+data) and the final **report** (`collect.report/v1`) are kept as well.
 
-**Replay.** Because parse is pure and raws are stored, an implementation
-SHOULD offer a rebuild that re-parses stored raws into a new store without a
-network, using for each raw the task that fetched it (found through the task
-id in the raw index). It MUST NOT rewrite the source store.
+The **report** has, per connector: status `ok`, `partial`, `failed` or `skipped`;
+task counts; new items; observations; duplicates; failures by cause;
+escalations; duration; the sampling summary; coverage. A connector is
+`skipped` with a reason when it could not run; `failed` when every task failed,
+or on the two shape checks below; `partial` when some task failed, was skipped
+or is pending. The two **shape checks** apply to a connector with at least one
+`done` task: *the run returned no items* (the sum of items over its tasks is 0) and
+*every counter is missing* (the connector declares counters and the sum of
+metric values is 0). They exist so that a parser broken by a page redesign shows
+as `failed` and not as an empty success.
 
-**One writer.** A store MUST be written by one writer at a time (a lock held
-for the whole run), and a log append MUST NOT interleave with another. A
-reader MUST tolerate an unreadable line (for example a torn last line after a
-crash) by skipping it and reporting the count, and MUST NOT throw on it.
+**Coverage.** Coverage is computed over the **whole store**, not only over the
+run. The cells are keyed by (platform = item `source`, format, language,
+subject). A missing `format` or `language` reads `unknown`; an item with no
+subject counts in the subject `none`; an item with several subjects counts in
+each subject's cell. Each cell holds counts (never shares): `items`;
+`withAuthorAudience` (the item's author has a `followers` or `subscribers`
+reading with a value; karma never counts); `withPrimaryMetric` (the item has an
+observation with the connector's declared primary counter; a source with no
+connector or no primary counter never counts); `withAge` (`postedAt` present and
+at least one observation); `withAuthorId` (`authorRef` present);
+`withUniqueContent` (the `contentId` is shared with no other item); and
+`eligible` (audience, primary metric, age and author id all present). The
+per-connector coverage of a report is the cells of that connector's source.
 
-**Coverage.** A report MAY carry coverage cells keyed by source, format,
-language and subject, with counts (never shares) of: items, items with an
-author audience (`followers` or `subscribers` only), items with a reading of
-the primary counter, with an age (`postedAt` and `measuredAt`), with an
-author id, with a unique content id, and *eligible* items (audience, primary
-metric, age and author id all present). A reader computes shares.
+**Record keys.** Each observation and pickup written by the engine carries a
+`recordKey`, defined **exactly** as: the lowercase hex SHA-256 of the UTF-8
+bytes of the compact JSON array (no whitespace)
+
+`[runId, taskKey, rawHash, kind, index]`
+
+where `runId` is the run id; `taskKey` is `<connector>/<task id>`, the same
+string as the record's `taskId`; `rawHash` is the lowercase hex SHA-256 of the
+raw's stored bytes (the raw the record was parsed from); `kind` is the string
+`observation` or `pickup`; and `index` is the zero-based position of the record
+in the `observations` (respectively `pickups`) array that `parse` returned for
+that raw, as a JSON number. A reader MUST keep the **first** record it reads of
+a given `recordKey` and drop later ones. Records **without** a `recordKey` (not
+written by an engine) are always kept. Consequences: a task redone after a crash
+that fetched the same bytes does not double-count, a page whose bytes changed is a
+new raw and gives new readings, and distinct readings with equal values (different
+indices) are all kept.
+*Known limitation:* two raws of one task with identical bytes share their keys, so
+the second is dropped as a redo.
+
+**Resume.** `resume(runId)` is an explicit action by the operator. The engine
+MUST:
+
+1. reload the **recipe as frozen** in the run record, the plan, and the task
+   log (if no plan was written, plan again from the frozen recipe; an absent plan
+   is never read as an empty one);
+2. **never fetch again a task whose last state is `done`**;
+3. retry every other task (`pending`, `started`, `failed`, `skipped`) in its
+   recorded global order, **from its first usable transport**: the fallback
+   progress of the earlier attempt is not remembered, and a transport that was
+   not provided before may be used now;
+4. re-check each connector against the registry, the secrets and the transports
+   available now: a connector that is no longer registered, or has no usable
+   transport, or whose key secret is missing, has its non-`done` tasks recorded
+   `skipped` with that reason (a task already recorded with the same reason is not
+   written again). Connectors that came back are tried normally;
+5. start with no challenge stop: a stop does not carry over;
+6. rebuild the sampling counters from the journal and reuse earlier decisions;
+7. report on the whole run, earlier attempts included.
+
+**Cap accounting.** A task is *charged* when its `started` line is written, once
+per task key, before it is fetched, so that a crash after the start still
+counts. The per-connector budget is `recipe.caps.perConnector` when set,
+otherwise the connector's `pace.maxTasksPerRun` (the recipe wins; they are not
+combined); `caps.total` counts across connectors. A task that would exceed a
+budget is recorded `skipped` with a reason that names the cap, and takes no
+charge. On resume the charges are restored from the log: a task whose last state is
+`done`, `failed` or `started` counts as already charged (to its connector and to
+the total), so redoing it takes no new budget; a `pending` or `skipped` task
+counts as not charged and charges when it starts.
+
+*Known limitation (cap accounting).* The restoration reads only a task's **last**
+state. A task that was charged and whose last state is then `skipped` loses its
+charge on the next resume and charges again when it restarts. That happens when
+(a) a request-level missing secret skips a task after its start, (b) a connector's
+challenge stop skips a task after its start, and (c) a resume records `skipped`
+(connector unavailable) over a `started` task. The effect is that, across resumes,
+`caps.perConnector`, `pace.maxTasksPerRun` and `caps.total` can be exceeded by
+the number of such tasks. An implementation SHOULD instead remember that a task
+was charged (for example by counting any task that has a `started` line), but
+`collect/v1` guarantees only the behaviour above.
+
+**Replay.** Because parse is pure and raws are stored, an implementation SHOULD
+offer a rebuild that parses stored raws again into a new store with no network,
+using for each raw the task that fetched it (found through the task key in the
+raw index). It MUST NOT rewrite the source store.
+
+> **Reference implementation note (informative).** The reference rebuild takes
+> the task from the run log; for a raw of an older store that has no task key it
+> invents a synthetic task, counts and warns about it, and exits with a partial
+> status. The result is written at the current schema version with the raw
+> bodies and index copied.
+
+**One writer.** A store MUST be written by one writer at a time (a lock held for
+the whole run), and a log append MUST NOT interleave with another. A reader MUST
+tolerate an unreadable line (for example a torn last line after a crash) by
+skipping it and reporting the count, and MUST NOT throw on it.
 
 ### Storage layout (informative)
 
@@ -665,7 +946,7 @@ Both are Apache-2.0. The browser transport is a contract in the reference; a
 shipped implementation of it is not part of the packages above at the time of
 writing, and the CLI reports a connector that needs it as unusable. The JSON
 Schemas in `resources/aip-79/draft/` are generated from the reference zod
-schemas.
+schemas and then completed with the cross-field rules JSON Schema can express.
 
 ### Non-normative examples
 
@@ -692,11 +973,14 @@ the AIP-18 `collection/v1` doctypes.
 
 ## Security Considerations
 
-- **Secrets.** A connector names a secret, never holds one. An implementation
-  MUST NOT write a secret value to a stored body, header, URL, event, task
-  record, report, error message or standard output, in any common encoding
-  (raw, percent-encoded, form-encoded, JSON-escaped). Short values (under
-  four characters) cannot be scrubbed reliably and SHOULD NOT be used as secrets.
+- **Secrets.** A connector names a secret, never holds one. The guarantee is
+  scoped to what an implementation controls (§Run provenance, Redaction
+  scope): the engine keeps secret values it resolved out of its events, task
+  records, plan, report and error messages, and the `api` transport out of
+  what it returns. Bodies fetched by other transports, and records a connector
+  builds, are not scrubbed by the engine: connectors and custom transports MUST
+  NOT emit secrets into them. Values under four characters cannot be scrubbed
+  reliably and SHOULD NOT be used as secrets.
 - **Credential leaks on redirect.** Credential headers MUST be dropped when a
   redirect changes origin. A credential in a URL MUST refuse such a hop.
 - **Access controls.** COLLECT does not authorize anything. A collector MUST
@@ -723,6 +1007,15 @@ the AIP-18 `collection/v1` doctypes.
 
 ## Open questions
 
+- **Known limitation: cap accounting across resumes** (§Run provenance, Cap
+  accounting): a charged task whose last state is `skipped` is charged again
+  after a resume, so budgets can be exceeded across resumes.
+- **Known limitation: identical raws.** Two raws of one task with the same bytes
+  share record keys, so the second raw's readings are dropped as a redo.
+- **Known limitation: actors.** Actor records have no redo key; a redone commit
+  may write an identical actor again.
+- **Known limitation: non-transactional commit.** A crash can leave a partial
+  commit; it is safe to redo but is visible until the task is redone.
 - A declaration for how a `session`-level connector checks that its session
   is still valid.
 - A near-duplicate grouping method for `contentGroupId`.
