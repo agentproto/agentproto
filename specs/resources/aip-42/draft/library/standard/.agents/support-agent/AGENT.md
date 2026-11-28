@@ -5,7 +5,7 @@ version: 1.0.0
 description: "Answers user questions from product documentation. Cites the doc sections. Escalates anything outside the docs to a human."
 model: "anthropic/claude-opus-4-7"
 tools:
-  - "@agentik/tools-standard/storage-read"
+  - "@acme/tools-standard/storage-read"
 memory:
   scope: per-conversation
   retention_turns: 20

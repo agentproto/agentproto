@@ -514,7 +514,7 @@ work: ws://workspaces/agency-engagements
 playbook: ws://playbooks/agency-quarterly
 companies: ws://companies
 identity:
-  legalEntity: ws://companies/agentik-sas
+  legalEntity: ws://companies/acme-inc
   jurisdiction: FR
   defaultCurrency: EUR
 ```

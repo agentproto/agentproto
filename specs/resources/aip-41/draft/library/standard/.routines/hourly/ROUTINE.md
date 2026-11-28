@@ -10,7 +10,7 @@ schedule:
   jitter_seconds: 30
   catchup: skip
 target:
-  action: "@agentik/actions-standard/lifecycle-noop"
+  action: "@acme/actions-standard/lifecycle-noop"
 retry:
   max_attempts: 2
   backoff: exponential
@@ -35,7 +35,7 @@ lightweight cache invalidations.
 ```yaml
 # In your workspace, ref this routine and override target
 routines:
-  - ref: "@agentik/routines-standard/hourly"
+  - ref: "@acme/routines-standard/hourly"
     overrides:
       target:
         action: "@me/actions/poll-pricing"

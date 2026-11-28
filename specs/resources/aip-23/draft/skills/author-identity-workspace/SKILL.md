@@ -509,7 +509,7 @@ Validate the new manifest's frontmatter against
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-23/draft/IDENTITY.schema.json \
+  -s specs/resources/aip-23/draft/IDENTITY.schema.json \
   -d "<workspaceDir>/IDENTITY.md"
 ```
 

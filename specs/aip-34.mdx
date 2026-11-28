@@ -418,10 +418,10 @@ scope is defined here, once.
   a folder without one belongs to its nearest declared ancestor. The
   `ground` is an [AIP-54](/docs/aip-54) ref and MAY carry a subtree
   body, written with slashes as in `local-body`:
-  `ws://workspaces/@acme/agentik/nova/docs` is the subtree
-  `nova/docs` of workspace `@acme/agentik`. The node scope is the
+  `ws://workspaces/@acme/demo-app/nova/docs` is the subtree
+  `nova/docs` of workspace `@acme/demo-app`. The node scope is the
   nearest declared node containing that folder, which is `nova` if it
-  declares a `WORKSPACE.md` and `@acme/agentik` otherwise. No other
+  declares a `WORKSPACE.md` and `@acme/demo-app` otherwise. No other
   syntax names a subtree.
 - **The scope is read from the caller.** A host MUST derive it from the
   calling session's `ground`: at spawn for the prompt it composes, and on
@@ -433,7 +433,7 @@ scope is defined here, once.
 - **Sessions are scoped, operators are not.** A principal that has a
   home node or seats in a node (an [AIP-9](/docs/aip-9) operator, an
   [AIP-42](/docs/aip-42) agent) is not itself subject to a wall. Its
-  sessions are: the same principal running one session in `@acme/agentik`
+  sessions are: the same principal running one session in `@acme/demo-app`
   and another in `@jeremy/perso` is read as two scopes. The walls and
   the policy cascade of this AIP apply to a session's node scope only.
 - **No declared node, no node scope.** A session whose `ground` lies in
@@ -462,13 +462,13 @@ boundary to a separate process or identity.
 A door exists only when BOTH sides declare it:
 
 ```yaml
-# consumer: agentik/shopchat/WORKSPACE.md
+# consumer: acme/shopchat/WORKSPACE.md
 includes:
   - { ref: "ws://workspaces/@jeremy/nova#docs/whatsapp-flows", mode: read }
 ```
 
 ```yaml
-# provider: agentik/nova/WORKSPACE.md
+# provider: acme/nova/WORKSPACE.md
 exports:
   - { path: docs/whatsapp-flows, to: "@jeremy/shopchat", mode: read }
 ```
@@ -495,10 +495,10 @@ part of itself to its own descendants). For the IMPLICIT grant
 `wall: shared` synthesizes, the declaring node is the **parent**, not
 the shared node itself — which is why `wall: shared` reaches a node's
 SIBLINGS (the parent's other children), not merely its own
-descendants: `agentik/commun/` set to `wall: shared` is read by every
-other project folder under `agentik/`, because `agentik` (the parent)
+descendants: `acme/commun/` set to `wall: shared` is read by every
+other project folder under `acme/`, because `acme` (the parent)
 is the one implicitly exporting `commun/` `to: "children"`, and
-`agentik`'s children include `commun/`'s siblings. `to: "children"` is
+`acme`'s children include `commun/`'s siblings. `to: "children"` is
 folder-relative, not id-relative, by design: ids are flat and
 immutable (rule 2), so there is no id pattern that would mean "my
 siblings" or "my descendants" the way a path-relative sentinel does.
@@ -513,15 +513,15 @@ subject to the same two-sided rule: the TARGET node must declare a
 matching `accepted_apps` entry.
 
 ```yaml
-# declaring node: agentik/seo-tooling/WORKSPACE.md
+# declaring node: acme/seo-tooling/WORKSPACE.md
 apps:
-  - { id: "@agentik/seo-crew", version: "^0.1.0", attach: "@jeremy/shopchat" }
+  - { id: "@acme/seo-crew", version: "^0.1.0", attach: "@jeremy/shopchat" }
 ```
 
 ```yaml
-# target: agentik/shopchat/WORKSPACE.md
+# target: acme/shopchat/WORKSPACE.md
 accepted_apps:
-  - { from: "@jeremy/seo-tooling", app: "@agentik/seo-crew" }
+  - { from: "@jeremy/seo-tooling", app: "@acme/seo-crew" }
 ```
 
 `accepted_apps[].app` is optional — omitted, the grant covers any app
@@ -540,10 +540,10 @@ Sharing a specific secret with a specific node is a two-sided
 declaration exactly like includes/exports:
 
 ```yaml
-# provider: agentik/.secrets/SECRETS.md (AIP-19, extended)
+# provider: acme/.secrets/SECRETS.md (AIP-19, extended)
 secrets:
   - slug: stripe-api-key
-    name: Stripe (Agentik account)
+    name: Stripe (Acme account)
     description: Payments. Never visible from Nova.
     access:
       bind:
@@ -551,9 +551,9 @@ secrets:
 ```
 
 ```yaml
-# consumer: agentik/shopchat/WORKSPACE.md
+# consumer: acme/shopchat/WORKSPACE.md
 uses_secrets:
-  - { from: "@jeremy/agentik", slug: stripe-api-key, mode: bind }
+  - { from: "@acme/demo-app", slug: stripe-api-key, mode: bind }
 ```
 
 This requires one small, additive extension to [AIP-19](/docs/aip-19)
@@ -674,7 +674,7 @@ types:
 ```
 
 ```yaml
-# company tree: agentik/TYPES.md
+# company tree: acme/TYPES.md
 ---
 schema: workspace.types/v1
 types:
@@ -897,12 +897,12 @@ to, and a **per-attach** data directory:
 lockfile: workspace.lock/v1
 generated: 2026-10-17T18:00:00Z
 apps:
-  - id: "@agentik/seo-crew"
+  - id: "@acme/seo-crew"
     version: 0.1.0
     source: "file:/path/to/seo-crew"
     sha256: "…"
     attach: "@jeremy/shopchat"
-    dataDir: agentik/shopchat/.apps/seo-crew
+    dataDir: acme/shopchat/.apps/seo-crew
 packs:
   - name: "@muse/staff"
     version: 0.1.0
@@ -976,9 +976,9 @@ version: 1.0.0
 name: Nova
 type: project
 status: active
-owner: { type: org, id: agentik, slug: jeremy }
+owner: { type: org, id: acme, slug: jeremy }
 storage:
-  inline: { provider: local-fs, config: { mount_path: /Users/jeremy/agentproto/agentik/nova } }
+  inline: { provider: local-fs, config: { mount_path: /Users/dev/acme/nova } }
 code:
   inline:
     path: /path/to/monorepo/projects/nova
@@ -987,7 +987,7 @@ work:
 presence:
   file: presence/PRESENCE.md
 includes:
-  - { ref: "ws://workspaces/@jeremy/agentik#commun", mode: read }
+  - { ref: "ws://workspaces/@acme/demo-app#commun", mode: read }
 secrets: { file: .secrets/SECRETS.md }
 policy:
   limits: [{ kind: budget-usd-per-month, value: 80 }]

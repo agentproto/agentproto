@@ -374,7 +374,7 @@ Validate the new manifest's frontmatter against the workspace `$def` in
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-7/draft/GOVERNANCE.schema.json \
+  -s specs/resources/aip-7/draft/GOVERNANCE.schema.json \
   -d "<workspaceDir>/GOVERNANCE.md"
 ```
 
@@ -409,12 +409,12 @@ reviews:
 Surface the diff in this shape:
 
 ```md
-## Merge diff: junior-eng-view (vs parent agentik-org)
+## Merge diff: junior-eng-view (vs parent acme-org)
 
 ONE-WAY SWITCH CHECK: PASS
 
-- audit.appendOnly: true (inherited from agentik-org, NOT redeclared) ✓
-- signing.required: true (inherited from agentik-org, NOT redeclared) ✓
+- audit.appendOnly: true (inherited from acme-org, NOT redeclared) ✓
+- signing.required: true (inherited from acme-org, NOT redeclared) ✓
 
 Inherited (no change):
 
@@ -438,7 +438,7 @@ Added:
 - policies.external-network.severity: warn → error (ratchet up by id)
 - appliesTo: [ws://operators/junior-eng]
 
-Resolution chain: 2 levels (agentik-org → junior-eng-view) Hard refusals: none
+Resolution chain: 2 levels (acme-org → junior-eng-view) Hard refusals: none
 Warnings: 1 (governance_keyring_drift)
 ```
 

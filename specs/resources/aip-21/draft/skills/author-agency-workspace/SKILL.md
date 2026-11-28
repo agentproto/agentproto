@@ -179,8 +179,8 @@ per-jurisdiction.
 
 ```yaml
 identity:
-  legalEntity: ws://companies/agentik-sas # AIP-6 ref to the agency's legal entity
-  legalName: Agentik SAS # display string fallback
+  legalEntity: ws://companies/acme-inc # AIP-6 ref to the agency's legal entity
+  legalName: Acme Inc # display string fallback
   taxId: FR12345678901 # VAT / EIN / GST — opaque to spec
   jurisdiction: FR # ISO 3166-1 alpha-2
   defaultCurrency: EUR # ISO 4217
@@ -457,7 +457,7 @@ Validate the new manifest's frontmatter against
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-21/draft/AGENCY.schema.json \
+  -s specs/resources/aip-21/draft/AGENCY.schema.json \
   -d "<workspaceDir>/AGENCY.md"
 ```
 
@@ -479,11 +479,11 @@ If view, run the host's resolution algorithm in dry-run mode and **explicitly
 check that no one-way switch is relaxed**:
 
 ```md
-## Merge diff: account-manager-view (vs parent agentik-agency)
+## Merge diff: account-manager-view (vs parent acme-agency)
 
 Inherited (no change):
 
-- identity: legalEntity=ws://companies/agentik-sas, jurisdiction=FR,
+- identity: legalEntity=ws://companies/acme-inc, jurisdiction=FR,
   defaultCurrency=EUR
 - collections: service, engagement, agreement, deliverable, invoice,
   counterparty
@@ -515,7 +515,7 @@ One-way switch check: PASS
   inherits OK
 - engagement.terms.contractRequired: parent=true, view=undefined → inherits OK
 
-Resolution chain: 2 levels (agentik-agency → account-manager-view) Warnings:
+Resolution chain: 2 levels (acme-agency → account-manager-view) Warnings:
 none
 ```
 

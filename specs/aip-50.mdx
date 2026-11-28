@@ -46,13 +46,13 @@ spec, not the whole of it.
 Provision recipes ([AIP-19](/docs/aip-19)) tell a CLI tool *what credential to
 install* and *where it lives locally*. They say nothing about *how to obtain a
 valid bearer token to make the install call in the first place*. Today this is
-solved ad-hoc: bureaus and CLI tools require users to paste personal API keys
+solved ad-hoc: CLI tools require users to paste personal API keys
 (`atm_*`, `sk-*`, …) fetched manually from a web UI.
 
 The WorkOS auth.md protocol offers the right abstraction here: a server hosts
 an `auth.md` file describing its supported registration flows, and clients
 follow a discoverable, standard ceremony — the same UX as `gh auth login` or
-`vercel login`. By making agentproto-native CLI tools (`bureau login <vendor>`)
+`vercel login`. By making agentproto-native CLI tools (`acme login <vendor>`)
 auth.md-aware, any server that publishes `auth.md` becomes auto-configurable
 with no hardcoded client-side metadata.
 
@@ -142,7 +142,7 @@ auth:
   flow: device-code
   clientId: <string>      # optional; defaults to "agentproto-cli"
   scope: <string>          # optional; space-delimited scopes requested
-  deviceLabel: <string>    # optional; human label shown during the authorization prompt (e.g. "MacBook Pro — bureau-cli")
+  deviceLabel: <string>    # optional; human label shown during the authorization prompt (e.g. "MacBook Pro — acme-cli")
   tokenStore:
     keychain: <service-name>
     account: <literal | "{server}">
@@ -417,7 +417,7 @@ the module-level registry. See also [`./resources/aip-50/draft/ADAPTER.md`](http
 Existing credential formats and already-issued durable tokens remain valid.
 Adding the `device-code` flow and the optional `audience` field is purely
 additive: manifests that omit `audience`, or that use `flow: pat` or
-`flow: service-auth`, are unaffected. Existing `bureau login --token` flows
+`flow: service-auth`, are unaffected. Existing `acme login --token` flows
 continue to work unchanged (the PAT flow is the TS-literal builtin for all
 providers that have not migrated to `service-auth` or `device-code`).
 

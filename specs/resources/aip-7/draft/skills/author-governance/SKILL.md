@@ -119,7 +119,7 @@ policy's required signers all signed.
   "decision": "approve",
   "reason": "Reviewed scope, terms, and downstream effects.",
   "signer": {
-    "id": "jeremy@agentik.net",
+    "id": "alice@example.com",
     "role": "founder",
     "displayName": "Jeremy André"
   },

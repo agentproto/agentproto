@@ -1,6 +1,6 @@
 # Standard agent house rules
 
-These rules apply to every agent in `@agentik/agents-standard`.
+These rules apply to every agent in `@acme/agents-standard`.
 They are concatenated as a prefix to each agent's own system prompt.
 
 ## Voice

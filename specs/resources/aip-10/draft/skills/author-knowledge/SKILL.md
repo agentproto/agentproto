@@ -361,7 +361,7 @@ Validate the new manifest's frontmatter against the workspace `$def` in
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-10/draft/KNOWLEDGE.schema.json \
+  -s specs/resources/aip-10/draft/KNOWLEDGE.schema.json \
   -d "<workspaceDir>/KNOWLEDGE.md"
 ```
 

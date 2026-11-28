@@ -151,7 +151,7 @@ display:
   defaultGrouping: phase
 
 metadata:
-  agentik:
+  acme:
     workingImplementation: packages/nova/src/council
 ---
 

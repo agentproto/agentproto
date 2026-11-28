@@ -295,7 +295,7 @@ region: ["global"]
 policy_tags: ["self-hosted", "pii-safe"]
 metadata:
   builtin:
-    host_id: agentik-runtime
+    host_id: acme-runtime
 tags: [filesystem, host-builtin, pii-safe]
 ---
 

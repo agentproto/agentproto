@@ -117,7 +117,7 @@ export default defineSource({
   path: "sources/2026-04-27-investor-call.md",
   title: "Lead investor weekly sync, 2026-04-27",
   capturedAt: "2026-04-27T15:00:00Z",
-  capturedBy: "jeremy@agentik.net",
+  capturedBy: "alice@example.com",
   contentHash: "sha256:9f1b…", // host computes; author MAY supply
   authority: "primary", // primary | secondary | rumour
   tags: ["finance", "investor"],

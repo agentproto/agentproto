@@ -60,7 +60,7 @@ The relationship to existing primitives is **extension**:
 
 ## Motivation
 
-Until this AIP, agents in the agentik stack were defined two ways with
+Until this AIP, agents in a host stack were defined two ways with
 neither one canonical:
 
 1. **In code** as Mastra `Agent` class instantiations (`new Agent({
@@ -176,7 +176,7 @@ A "library of agents" is a [WORKSPACE.md](/docs/aip-34) with
 files. Other workspaces ref these via the registry address scheme:
 
 ```
-@agentik/agents-standard/        ← published agent library
+@acme/agents-standard/        ← published agent library
 ├── WORKSPACE.md
 ├── .agents/
 │   ├── AGENTS.md                 ← inherited instructions
@@ -186,7 +186,7 @@ files. Other workspaces ref these via the registry address scheme:
 │   └── support-agent/AGENT.md
 ```
 
-Consumers reference: `extends: { ref: "@agentik/agents-standard/researcher" }`.
+Consumers reference: `extends: { ref: "@acme/agents-standard/researcher" }`.
 
 ### Frontmatter
 
@@ -209,7 +209,7 @@ YAML frontmatter, delimited by `---` lines. All fields are case-sensitive.
 | `extends` | agent-ref | none | Parent AGENT this one extends (a single ref). Inherits all fields; child overrides win. |
 | `identity` | identity-ref | host default | [AIP-23](/docs/aip-23) identity ref. |
 | `persona` | persona-ref | — | [AIP-25](/docs/aip-25) persona ref (face/voice/character). |
-| `runner` | runner-ref | host default | [AIP-17](/docs/aip-17) runtime engine ref. Default = host's reference runner (Mastra in agentik). |
+| `runner` | runner-ref | host default | [AIP-17](/docs/aip-17) runtime engine ref. Default = host's reference runner (Mastra in the reference host). |
 | `tools` | tool-item[] | `[]` | [AIP-14](/docs/aip-14) tool refs, or structured server refs `{ kind: mcp, server, allow?, deny? }`. See [Tools](#tools). |
 | `actions` | object | `{ granted: [] }` | Explicit action allow-list. `granted: <action-ref>[]`. POLICY checks union of this + tools' `implements`. |
 | `skills` | skill-ref[] | `[]` | [AIP-3](/docs/aip-3) skill refs (expertise prose). |
@@ -326,9 +326,9 @@ structured form.
 ```yaml
 on:
   conversation-start:
-    - "@agentik/actions-standard/load-context"
+    - "@acme/actions-standard/load-context"
   conversation-end:
-    - "@agentik/actions-standard/log-summary"
+    - "@acme/actions-standard/log-summary"
   turn-end:
     - "@me/actions/save-draft"
 ```
@@ -485,9 +485,9 @@ agents:
       description: "One-shot inline."
 
 # Ref — registry-resolvable
-extends: { ref: "@agentik/agents-standard/researcher" }
+extends: { ref: "@acme/agents-standard/researcher" }
 # Or shorthand:
-extends: "@agentik/agents-standard/researcher"
+extends: "@acme/agents-standard/researcher"
 
 # File — workspace-relative
 extends: { file: "./agents/base/AGENT.md" }
@@ -503,8 +503,8 @@ version: 1.0.0
 description: "Researches topics by browsing the web and returns structured findings."
 model: "anthropic/claude-opus-4-7"
 tools:
-  - "@agentik/tools-standard/web-fetch"
-  - "@agentik/tools-standard/web-search"
+  - "@acme/tools-standard/web-fetch"
+  - "@acme/tools-standard/web-search"
 ---
 
 # Web Research Agent
@@ -530,24 +530,24 @@ id: "@acme/agents/pricing-analyst"
 version: 1.0.0
 description: "Tracks competitor pricing weekly. Surfaces deltas + recommendations to the pricing channel."
 
-extends: "@agentik/agents-standard/researcher"
+extends: "@acme/agents-standard/researcher"
 
 identity: { ref: "operator://pricing-analyst" }
 persona:  { ref: "@acme/personas/analyst-direct" }
-runner:   { ref: "@agentik/runners-standard/mastra-default" }
+runner:   { ref: "@acme/runners-standard/mastra-default" }
 
 model:
   ref: "@agentproto/model-catalog/claude-opus-4-7"
   temperature: 0.3      # tighter — analyst should be precise
 
 tools:
-  - "@agentik/tools-standard/web-fetch"
+  - "@acme/tools-standard/web-fetch"
   - "@acme/tools/pricing-snapshot"
   - "@acme/tools/post-to-slack"
 
 actions:
   granted:
-    - "@agentik/actions-standard/storage-write"
+    - "@acme/actions-standard/storage-write"
     - "@acme/actions/post-channel"
 
 skills:
@@ -558,7 +558,7 @@ workflows:
   - "@acme/workflows/weekly-pricing-review"
 
 routines:
-  - { ref: "@agentik/routines-standard/weekly-monday" }   # fires the workflow
+  - { ref: "@acme/routines-standard/weekly-monday" }   # fires the workflow
 
 memory:
   scope: per-workspace
@@ -624,13 +624,13 @@ fields:
 # operators/<slug>/OPERATOR.md
 ---
 schema: operator/v1
-extends: { ref: "@agentik/agents-standard/director-base" }   # which is an AGENT.md
+extends: { ref: "@acme/agents-standard/director-base" }   # which is an AGENT.md
 
 # Operator-specific extensions
 role: creative-director
 reports_to: principal
 company: { ref: "../../COMPANY.md" }
-persona: { ref: "@agentik/personas-standard/direct-confident" }
+persona: { ref: "@acme/personas-standard/direct-confident" }
 governance: { ref: "./GOVERNANCE.md" }
 
 # Inherits model, tools, runner, instructions body from the extended AGENT
@@ -687,7 +687,7 @@ Migration path:
    `schema: agent/v1`; drop `kind`, and `slug` becomes `id`.
 3. Map `traits.*` / `capabilities[]` / `communicationStyle` from the
    old shape directly (same field names).
-4. Add `runner: { ref: "@agentik/runners-standard/mastra-default" }`
+4. Add `runner: { ref: "@acme/runners-standard/mastra-default" }`
    if not already implicit.
 5. If the agent is bound to a company role, also create an
    `operators/<slug>/OPERATOR.md` that `extends` this AGENT.md.

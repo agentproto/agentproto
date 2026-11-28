@@ -1,30 +1,30 @@
 ---
 schema: workspace/v2
-id: "@agentik/agents-standard"
+id: "@acme/agents-standard"
 version: 0.1.0-alpha
-name: "Agentik Standard Agents Library"
+name: "Acme Standard Agents Library"
 type: library
 description: |
   Reference library of common AGENT.md files (AIP-42) — base
   standalone agents for utilities, sub-agents, and helpers. Operators
   bound to companies and roles live in
-  `@agentik/operators-standard` (AIP-9 + AIP-42 extension form).
+  `@acme/operators-standard` (AIP-9 + AIP-42 extension form).
 
-  Authors fork or extend these via `extends: { ref: "@agentik/agents-standard/<slug>" }`.
+  Authors fork or extend these via `extends: { ref: "@acme/agents-standard/<slug>" }`.
 owner:
   type: org
-  id: "agentik-org-id"
-  slug: "agentik"
+  id: "acme-org-id"
+  slug: "acme"
 storage:
   inline:
     provider: github
     config:
-      owner: agentik
+      owner: acme
       repo: agents-standard
       branch: main
 publish:
   template: false
-  registry: agentik
+  registry: acme
   visibility: public
 tags: [reference, library, agents, standard]
 ---

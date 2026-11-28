@@ -82,7 +82,7 @@ projection.
 - **`tbd`** — shape decided, provider not chosen.
 - **Vendor rails** — open, config rides along.
 
-## Worked examples (Agentik verticals)
+## Worked examples (Acme verticals)
 
 ```yaml
 # book1/coder — open repo, pay-per-call

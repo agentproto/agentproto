@@ -5,7 +5,7 @@ version: 1.0.0
 description: "Reviews code diffs for bugs, security issues, style violations, missing tests. Returns ranked findings — most severe first."
 model: "anthropic/claude-opus-4-7"
 tools:
-  - "@agentik/tools-standard/storage-read"
+  - "@acme/tools-standard/storage-read"
 memory:
   scope: per-thread
   retention_turns: 100

@@ -37,7 +37,7 @@ Path:
   "decision": "approve",
   "reason": "Reviewed terms, scope, and downstream obligations.",
   "signer": {
-    "id": "jeremy@agentik.net",
+    "id": "alice@example.com",
     "role": "founder",
     "displayName": "Jeremy André"
   },
@@ -341,7 +341,7 @@ workspace/
       "id": "did:key:z6MkiPxTQEYhMDVMXr3p4n6CXoXmRgF1bD6Wj6",
       "alg": "Ed25519",
       "publicKey": "MCowBQYDK2VwAyEA-redacted-base64-",
-      "subject": { "id": "jeremy@agentik.net", "role": "founder" },
+      "subject": { "id": "alice@example.com", "role": "founder" },
       "validFrom": "2026-01-01T00:00:00.000Z",
       "expiresAt": "2027-01-01T00:00:00.000Z"
     },
@@ -438,8 +438,8 @@ Path: `<org-scope>/GOVERNANCE.md`
 ```yaml
 ---
 schema: governance.workspace/v1
-name: agentik-org
-title: Agentik organization governance
+name: acme-org
+title: Acme organization governance
 description: |
   Org-wide governance posture. Every operator, company tenancy, and
   skill bundle in this monorepo extends this manifest. Locks the audit
@@ -504,12 +504,12 @@ display:
   showRetentionWarnings: true
 
 metadata:
-  agentik:
-    owner: jeremy@agentik.net
+  acme:
+    owner: alice@example.com
     reviewCadence: quarterly
 ---
 
-# Agentik org governance
+# Acme org governance
 
 ## Purpose
 
@@ -593,7 +593,7 @@ executor: ws://operators/junior-eng
 escalateTo: ws://operators/senior-eng
 
 metadata:
-  agentik:
+  acme:
     onboardingStage: weeks-1-4
 ---
 
@@ -695,7 +695,7 @@ executor: ws://operators/acme-ops
 escalateTo: ws://operators/founder
 
 metadata:
-  agentik:
+  acme:
     contractRef: msa-2026-acme
     soc2: true
 ---
@@ -791,7 +791,7 @@ executor: ws://operators/finance-ops
 escalateTo: ws://operators/founder
 
 metadata:
-  agentik:
+  acme:
     teamLead: morgan@example.com
 ---
 # Finance team
@@ -842,7 +842,7 @@ policies:
 escalateTo: ws://operators/cfo
 
 metadata:
-  agentik:
+  acme:
     onboardingStage: weeks-1-12
 ---
 

@@ -457,7 +457,7 @@ Validate the new manifest's frontmatter against
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-22/draft/OFFICE.schema.json \
+  -s specs/resources/aip-22/draft/OFFICE.schema.json \
   -d "<workspaceDir>/OFFICE.md"
 ```
 

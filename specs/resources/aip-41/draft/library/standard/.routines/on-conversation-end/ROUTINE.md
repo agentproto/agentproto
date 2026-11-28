@@ -7,7 +7,7 @@ schedule:
   kind: event
   on: conversation-end
 target:
-  action: "@agentik/actions-standard/lifecycle-noop"
+  action: "@acme/actions-standard/lifecycle-noop"
 retry:
   max_attempts: 2
   backoff: linear
