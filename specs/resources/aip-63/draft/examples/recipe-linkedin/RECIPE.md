@@ -12,7 +12,7 @@ writes: { linkedin_message: approve }
 probes: [profile]
 entry: dist/index.js
 guide: guide/GUIDE.md
-publisher: agentik
+publisher: acme
 ---
 
 The LinkedIn recipe packages one site for a browser host: its PlatformKit
