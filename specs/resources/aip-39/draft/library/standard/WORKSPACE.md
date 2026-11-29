@@ -1,6 +1,6 @@
 ---
 schema: workspace/v2
-id: "@acme/actions-standard"
+id: "@agentik/actions-standard"
 version: 0.1.0-alpha
 name: "Acme Standard Actions Library"
 type: library
@@ -8,8 +8,8 @@ description: |
   Reference library of common ACTION.md files (AIP-39) covering the
   Day-1 verb vocabulary across storage / sandbox / secrets / workspace
   domains. Implementors (TOOLs, drivers) reference these via
-  `implements: "@acme/actions-standard/<slug>"`. POLICY grants
-  reference them in `actions: [{ action: "@acme/actions-standard/<slug>" }]`.
+  `implements: "@agentik/actions-standard/<slug>"`. POLICY grants
+  reference them in `actions: [{ action: "@agentik/actions-standard/<slug>" }]`.
 owner:
   type: org
   id: "acme-org-id"
@@ -53,5 +53,5 @@ actions, not the whole library — the library exists for discoverability.
 ## Versioning
 
 Actions are versioned per AIP-39 (semver in each ACTION.md frontmatter).
-Library slug `@acme/actions-standard` versions as a whole — bumps
+Library slug `@agentik/actions-standard` versions as a whole — bumps
 on any breaking change to any contained action.

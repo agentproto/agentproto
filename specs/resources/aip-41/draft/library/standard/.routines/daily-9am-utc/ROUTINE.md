@@ -10,7 +10,7 @@ schedule:
   jitter_seconds: 60
   catchup: one
 target:
-  action: "@acme/actions-standard/lifecycle-noop"
+  action: "@agentik/actions-standard/lifecycle-noop"
 retry:
   max_attempts: 3
   backoff: exponential
