@@ -27,7 +27,7 @@ The cleanest pattern. A founder approves a contract draft. One file, one
 decision, one signer, signed with Ed25519.
 
 Path:
-`artifacts/contract-2026-acme-renewal/signatures/jeremy-2026-04-28T10-12-00Z.signature.json`
+`artifacts/contract-2026-acme-renewal/signatures/alice-2026-04-28T10-12-00Z.signature.json`
 
 ```json
 {
@@ -39,7 +39,7 @@ Path:
   "signer": {
     "id": "alice@example.com",
     "role": "founder",
-    "displayName": "Jeremy André"
+    "displayName": "Alice Martin"
   },
   "signedAt": "2026-04-28T10:12:00.000Z",
   "policy": { "ref": "contract-send" },

@@ -105,7 +105,7 @@ collection: role
 id: ROLE-founder
 title: Founder
 status: active
-holder: ws://operators/jeremy
+holder: ws://operators/alice
 appointedAt: 2026-01-15
 ---
 ````
@@ -769,7 +769,7 @@ schema: collection.item/v1
 collection: role
 id: ROLE-chief-of-staff
 title: Chief of staff
-holder: operator:chief-of-staff@jeremy/root
+holder: operator:chief-of-staff@alice/root
 ---
 ```
 

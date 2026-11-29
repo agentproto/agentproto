@@ -31,7 +31,7 @@ examples:
       doctype: approval
       subject: contract-2026-acme-renewal
     output:
-      - artifacts/contract-2026-acme-renewal/signatures/jeremy-2026-04-28T10-12-00Z.signature.json
+      - artifacts/contract-2026-acme-renewal/signatures/alice-2026-04-28T10-12-00Z.signature.json
   - input:
       doctype: policy
       subject: notes-write
@@ -164,7 +164,7 @@ chain is empty, start at 0.
   "input": { "to": "ops@example.com", "subject": "..." },
   "output": { "messageId": "msg_123" },
   "policy": { "ref": "external-send", "decision": "approve" },
-  "signatures": ["./signatures/jeremy-2026-04-28T10-11-50Z.signature.json"],
+  "signatures": ["./signatures/alice-2026-04-28T10-11-50Z.signature.json"],
   "prevHash": "f4e7…",
   "hash": "<computed>"
 }

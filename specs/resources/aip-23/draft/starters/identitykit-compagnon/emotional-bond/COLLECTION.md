@@ -138,7 +138,7 @@ A typical temporal-entry item:
 schema: collection.item/v1
 collection: temporal-entry
 id: TENT-bond-2026-04-15-trust-rise
-parentLayer: BOND-acme-founder-with-jeremy
+parentLayer: BOND-acme-founder-with-alice
 content:
   trustLevel: 0.85
   reason: handled disagreement with grace, acknowledged my point
@@ -159,8 +159,8 @@ past; the surviving entries feed into trustLevel aggregation.
 ---
 schema: collection.item/v1
 collection: emotional-bond
-id: BOND-nova-with-jeremy
-title: Nova's bond with Jeremy
+id: BOND-nova-with-alice
+title: Nova's bond with Alice
 status: active
 bearer: ws://personas/nova
 trustLevel: 0.85
@@ -179,11 +179,11 @@ communicationPreferences:
   humor: true
 confidence: 0.9
 ---
-# Nova's bond with Jeremy
+# Nova's bond with Alice
 
 The companion's relationship anchor. trustLevel is cached 0.85 from the most
 recent active observation. The full temporal-entry stream lives in
-items/temporal-entry/ under parentLayer = BOND-nova-with-jeremy.
+items/temporal-entry/ under parentLayer = BOND-nova-with-alice.
 ```
 
 ## See also

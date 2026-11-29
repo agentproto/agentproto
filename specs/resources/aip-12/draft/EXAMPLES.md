@@ -200,7 +200,7 @@ history:
       A/B harness showed +12% citation rate, no measured warmth regression.
       Promoted shadow → active.
     source: ab-harness/runs/2026-04-10-citation
-    by: jeremy
+    by: alice
     gate: a-b
 created_at: "2026-04-05T16:00:00Z"
 updated_at: "2026-04-12T09:00:00Z"
@@ -358,7 +358,7 @@ history:
   - at: "2026-03-15T09:00:00Z"
     kind: created
     summary: Authored from spring-2026 launch brief; TTL set to 30 days.
-    by: jeremy
+    by: alice
   - at: "2026-04-14T09:00:00Z"
     kind: archived
     summary: TTL expired (P30D from updated_at). Auto-archived by runtime sweep.
@@ -398,13 +398,13 @@ history:
   - at: "2026-04-20T09:00:00Z"
     kind: created
     summary: Authored from summer-2026 brief; supersedes temp-promo-tone.
-    by: jeremy
+    by: alice
   - at: "2026-04-20T09:00:00Z"
     kind: superseded
     summary:
       temp-promo-tone listed as superseded; predecessor moved to archived.
     source: temp-promo-tone
-    by: jeremy
+    by: alice
 created_at: "2026-04-20T09:00:00Z"
 updated_at: "2026-04-20T09:00:00Z"
 tags: [marketing, campaign, time-bounded]
