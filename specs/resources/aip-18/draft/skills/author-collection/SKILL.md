@@ -443,7 +443,7 @@ Validate the new manifest's frontmatter against the `schema` `$def` in
 
 ```bash
 npx ajv validate \
-  -s apps/agentik/sites/content/docs/agentproto/resources/aip-18/draft/COLLECTION.schema.json \
+  -s specs/resources/aip-18/draft/COLLECTION.schema.json \
   -d "<workspaceDir>/COLLECTION.md"
 ```
 

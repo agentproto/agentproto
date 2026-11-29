@@ -65,7 +65,7 @@ tags: [marketing, welcome]
 Render:
 
 ```bash
-canvakit render welcome.canvakit.html --vars '{"visitor_name":"Jeremy"}'
+canvakit render welcome.canvakit.html --vars '{"visitor_name":"Alice"}'
 ```
 
 ---

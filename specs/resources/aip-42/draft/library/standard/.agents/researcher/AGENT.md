@@ -5,8 +5,8 @@ version: 1.0.0
 description: "Web research agent. Plans queries, fetches sources, distills structured findings with citations and confidence ratings."
 model: "anthropic/claude-opus-4-7"
 tools:
-  - "@agentik/tools-standard/web-fetch"
-  - "@agentik/tools-standard/web-search"
+  - "@acme/tools-standard/web-fetch"
+  - "@acme/tools-standard/web-search"
 memory:
   scope: per-conversation
   retention_turns: 30

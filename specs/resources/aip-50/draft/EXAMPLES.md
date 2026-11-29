@@ -15,7 +15,7 @@ auth:
   flow: service-auth
   clientId: agentproto-cli
   tokenStore:
-    keychain: bureau-atrium
+    keychain: acme-atrium
     account: "{server}"
 install:
   sealKey: /atrium/api/v1/connectors/seal-key
@@ -24,7 +24,7 @@ install:
 
 ## Overview
 
-Atrium is the AI company platform. This manifest authenticates the bureau CLI
+Atrium is the AI company platform. This manifest authenticates the acme CLI
 or any agentproto tool to Atrium's API via the standard auth.md service_auth
 claim ceremony. No personal API key is required — open your browser, click
 Approve, done.
@@ -37,7 +37,7 @@ Approve, done.
 ## Procurement
 
 If the automated flow fails, generate a personal API key at
-https://app.atrium.example/settings/api-keys and use `bureau login --token atm_...`.
+https://app.atrium.example/settings/api-keys and use `acme login --token atm_...`.
 ---
 ```
 
@@ -80,7 +80,7 @@ export const ATRIUM_AUTH_PROVIDER = defineAuthProvider({
     flow: "service-auth",
     clientId: "agentproto-cli",
     tokenStore: {
-      keychain: "bureau-atrium",
+      keychain: "acme-atrium",
       account: "{server}",
     },
   },

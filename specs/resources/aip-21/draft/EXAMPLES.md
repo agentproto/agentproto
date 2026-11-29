@@ -186,10 +186,10 @@ required; one cross-AIP-6 counterparty binding via `companies:`.
 ```yaml
 ---
 schema: agency.workspace/v2
-name: agentik-agency
-title: Agentik consulting agency
+name: acme-agency
+title: Acme consulting agency
 description: |
-  Shared agency workspace for the Agentik consulting practice.
+  Shared agency workspace for the Acme consulting practice.
   Tracks services, engagements, agreements, deliverables, and
   invoices. Bound to the agency knowledge wiki, the engagement
   work tracker, and the org governance policy. Engagements
@@ -197,8 +197,8 @@ description: |
 version: 2.1.0
 
 identity:
-  legalEntity: ws://companies/agentik-sas
-  legalName: Agentik SAS
+  legalEntity: ws://companies/acme-inc
+  legalName: Acme Inc
   taxId: FR12345678901
   jurisdiction: FR
   defaultCurrency: EUR
@@ -320,11 +320,11 @@ display:
   defaultView: dashboard
 ---
 
-# Agentik consulting agency
+# Acme consulting agency
 
 ## Purpose
 
-Coordination workspace for the Agentik consulting practice.
+Coordination workspace for the Acme consulting practice.
 Engagements contain deliverables; deliverables roll up to mark
 engagements `delivered`; invoices roll up to mark engagements
 `invoiced`; engagements terminating roll up to close their gating
@@ -367,7 +367,7 @@ that compliance relies on.
 
 - inline-extending-starter), declares all three scope axes, enables three
   lifecycle rules, binds governance + work + knowledge
-- companies + playbook. The Agentik engagement workspace — every
+- companies + playbook. The Acme engagement workspace — every
   per-jurisdiction or per-operator view extends from here.
 
 ---
@@ -382,7 +382,7 @@ VAT-validation lint.
 ---
 schema: agency.workspace/v2
 name: agency-eu
-title: Agentik EU operations
+title: Acme EU operations
 description: |
   EU-jurisdiction lens on the parent agency workspace. Sets
   jurisdiction=FR, defaultCurrency=EUR, payment terms net-30, and
@@ -392,10 +392,10 @@ version: 1.0.0
 
 extends: ../../AGENCY.md
 appliesTo:
-  - ws://companies/agentik-sas
+  - ws://companies/acme-inc
 
 identity:
-  legalEntity: ws://companies/agentik-sas
+  legalEntity: ws://companies/acme-inc
   jurisdiction: FR
   defaultCurrency: EUR
 
@@ -421,7 +421,7 @@ display:
   defaultGrouping: engagement
 ---
 
-# Agentik EU operations
+# Acme EU operations
 
 ## Purpose
 
@@ -462,8 +462,8 @@ counter-example showing the HARD refusal.
 ```yaml
 ---
 schema: agency.workspace/v2
-name: agentik-org
-title: Agentik organisation (root)
+name: acme-org
+title: Acme organisation (root)
 description: |
   Organisation-wide root agency. Sets the audit, signing, and
   contract-required switches — all one-way; descendants cannot
@@ -471,7 +471,7 @@ description: |
 version: 1.0.0
 
 identity:
-  legalEntity: ws://companies/agentik-sas
+  legalEntity: ws://companies/acme-inc
   jurisdiction: FR
   defaultCurrency: EUR
 
@@ -512,7 +512,7 @@ engagement:
     defaultPaymentTerms: net-30
 ---
 
-# Agentik org root
+# Acme org root
 
 ## Purpose
 

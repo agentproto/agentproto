@@ -1061,9 +1061,9 @@ so the key is not the raw id. It is `app.<a>.<s>.<h>`:
 
 The result always matches `^[a-z0-9][a-z0-9._-]{0,62}$`, the narrowest
 key alphabet of the reference provisioner, and `<h>` keeps apart two
-apps whose ids reduce to the same `<a>`. For `@agentik/muse` and
+apps whose ids reduce to the same `<a>`. For `@acme/muse` and
 `telegram-miniapp` the key is
-`app.agentik-muse.telegram-miniapp.00d726eb`. A host MUST derive the key exactly this way,
+`app.acme-muse.telegram-miniapp.a7680c6e`. A host MUST derive the key exactly this way,
 so that another host of the same user finds the same tunnel.
 
 `auth: service` is for a service that has its own authentication on
@@ -1246,8 +1246,8 @@ The MCP name of an entry is `<prefix>_<n>`, computed in this order:
 4. Prepend `<prefix>_`.
 
 `jobkit.leads.upsert` under prefix `jobkit` becomes
-`jobkit_leads_upsert`; `bureau_status` under `bureau` becomes
-`bureau_status`. A host MUST compute the name with exactly this rule, so
+`jobkit_leads_upsert`; `webpilot_status` under `webpilot` becomes
+`webpilot_status`. A host MUST compute the name with exactly this rule, so
 two hosts publish the same name for the same manifest. The loader MUST
 refuse an entry whose step 3 leaves nothing, whose computed name is longer
 than 64 characters, or whose computed name equals that of another entry of
@@ -1458,7 +1458,7 @@ granted. It is equivalent to the object form with every id written as a
 bare `apps` entry.
 
 ```yaml
-requires: ["@agentik/bureau"]
+requires: ["@acme/browser-host"]
 ```
 
 **An object.** Every key is optional and the object is closed:
@@ -1498,10 +1498,10 @@ requires:
   secrets: [OPENAI_API_KEY]
   apps:
     - "@acme/notes"                       # a dependency only
-    - id: "@agentik/bureau"
+    - id: "@acme/browser-host"
       version: "^0.3"
       workflows: [capture-page]
-      tools: [bureau_navigate, bureau_click, bureau_fill, bureau_screenshot]
+      tools: [webpilot_navigate, webpilot_click, webpilot_fill, webpilot_screenshot]
 ```
 
 In this section the app that declares `requires` is the **consumer** and
@@ -1544,9 +1544,9 @@ MUST NOT name the same `id`.
 Each `tools` entry is the MCP name of one of the provider's `exposes.tools`
 entries: the name `<prefix>_<n>` the provider's manifest computes under
 [Prefix and MCP names](#prefix-and-mcp-names), for example
-`bureau_navigate`. A host matches an entry by computing the MCP name of
+`webpilot_navigate`. A host matches an entry by computing the MCP name of
 every provider `exposes.tools` entry with that rule and comparing exactly,
-case included. The provider's tool `id` (`bureau.navigate`,
+case included. The provider's tool `id` (`webpilot.navigate`,
 `imported:browser/browser_navigate`) is not accepted.
 
 The MCP name is the form because it is the provider's public contract and
@@ -1569,9 +1569,9 @@ A host MUST apply these rules:
    `tools` entry MUST equal the computed MCP name of one of its
    `exposes.tools` entries. Otherwise the host MUST refuse to install or
    reload the consumer, with an error that names the entry by index and
-   the provider, for example `requires.apps[0].tools[2]: "bureau_type" is
-   not exposed by "@agentik/bureau" (exposes: bureau_navigate,
-   bureau_click, ...)`. The loader alone cannot run this check, because
+   the provider, for example `requires.apps[0].tools[2]: "webpilot_type" is
+   not exposed by "@acme/browser-host" (exposes: webpilot_navigate,
+   webpilot_click, ...)`. The loader alone cannot run this check, because
    it needs the installed provider; a loader MUST still refuse a name that
    does not have the shape of an MCP name.
 2. **Who receives the grant.** The grant applies to the consumer's own
@@ -1613,7 +1613,7 @@ on the installed-app record:
 ```json
 {
   "unmetRequires": [
-    { "id": "@agentik/bureau", "reason": "not-installed" }
+    { "id": "@acme/browser-host", "reason": "not-installed" }
   ]
 }
 ```

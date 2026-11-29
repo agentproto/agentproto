@@ -1,14 +1,14 @@
 ---
 schema: workspace/v2
-id: "@agentik/routines-standard"
+id: "@acme/routines-standard"
 version: 0.1.0-alpha
-name: "Agentik Standard Routines Library"
+name: "Acme Standard Routines Library"
 type: library
 description: |
   Reference library of common ROUTINE.md files (AIP-41) covering the
   Day-1 schedule vocabulary — daily, weekly, monthly, hourly, plus
   event-driven routines for conversation lifecycle hooks. Authors
-  reference these via `routines: [{ ref: "@agentik/routines-standard/<slug>" }]`
+  reference these via `routines: [{ ref: "@acme/routines-standard/<slug>" }]`
   and supply their own `target` via composition (typically by forking
   and overriding inline in their workspace).
 
@@ -16,18 +16,18 @@ description: |
   with placeholder action ids — fork and override `target` per use case.
 owner:
   type: org
-  id: "agentik-org-id"
-  slug: "agentik"
+  id: "acme-org-id"
+  slug: "acme"
 storage:
   inline:
     provider: github
     config:
-      owner: agentik
+      owner: acme
       repo: routines-standard
       branch: main
 publish:
   template: false
-  registry: agentik
+  registry: acme
   visibility: public
 tags: [reference, library, routines, standard, schedule]
 ---

@@ -5,7 +5,7 @@ version: 1.0.0
 description: "Long-form writing agent — drafts, briefs, editorial copy. Adapts voice to brief; defaults to clear, direct prose."
 model: "anthropic/claude-opus-4-7"
 tools:
-  - "@agentik/tools-standard/web-fetch"
+  - "@acme/tools-standard/web-fetch"
 memory:
   scope: per-conversation
   retention_turns: 50

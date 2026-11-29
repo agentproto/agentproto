@@ -2,7 +2,7 @@
 schema: workspace/v2
 id: "@agentik/actions-standard"
 version: 0.1.0-alpha
-name: "Agentik Standard Actions Library"
+name: "Acme Standard Actions Library"
 type: library
 description: |
   Reference library of common ACTION.md files (AIP-39) covering the
@@ -12,18 +12,18 @@ description: |
   reference them in `actions: [{ action: "@agentik/actions-standard/<slug>" }]`.
 owner:
   type: org
-  id: "agentik-org-id"
-  slug: "agentik"
+  id: "acme-org-id"
+  slug: "acme"
 storage:
   inline:
     provider: github
     config:
-      owner: agentik
+      owner: acme
       repo: actions-standard
       branch: main
 publish:
   template: false
-  registry: agentik
+  registry: acme
   visibility: public
 tags: [reference, library, actions, standard]
 ---
