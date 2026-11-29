@@ -121,7 +121,7 @@ policy's required signers all signed.
   "signer": {
     "id": "alice@example.com",
     "role": "founder",
-    "displayName": "Jeremy André"
+    "displayName": "Alice Martin"
   },
   "signedAt": "2026-04-28T10:12:00.000Z",
   "policy": { "ref": "contract-send" },
