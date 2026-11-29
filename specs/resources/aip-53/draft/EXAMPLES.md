@@ -257,14 +257,14 @@ Each of these edits makes the loader refuse the manifest:
 ## 7. A consumer that requires Webpilot's tools
 
 A job-hunting app whose agents drive the user's browser through Webpilot. It
-does not bundle browser tools of its own: it requires `@acme/webpilot` and
+does not bundle browser tools of its own: it requires `@acme/browser-host` and
 names the four Webpilot tools its agents need. See
 [Requirements](../../../aip-53.mdx#requirements-requires).
 
 The provider exposes, among others (excerpt of its APP.md):
 
 ```yaml
-id: '@acme/webpilot'
+id: '@acme/browser-host'
 version: 0.3.2
 exposes:
   prefix: webpilot
@@ -299,7 +299,7 @@ agents:
 requires:
   browser: true
   apps:
-    - id: '@acme/webpilot'
+    - id: '@acme/browser-host'
       version: '^0.3'
       tools: [webpilot_navigate, webpilot_click, webpilot_fill, webpilot_screenshot]
 ---
@@ -320,12 +320,12 @@ host does:
   themselves. If the operator set exposure to `off`, nothing is granted.
 - **Webpilot not installed.** The install succeeds. The install result and
   the app listing carry
-  `unmetRequires: [{ id: '@acme/webpilot', reason: 'not-installed' }]`,
+  `unmetRequires: [{ id: '@acme/browser-host', reason: 'not-installed' }]`,
   and `job-scout` sessions get none of the four tools. Installing Webpilot
   afterwards grants them to sessions started from then on.
 - **Webpilot installed at 0.4.0.** `^0.3` is not satisfied. The install
   succeeds, nothing is granted, and the entry is reported as
-  `{ id: '@acme/webpilot', reason: 'version-mismatch', installed: '0.4.0' }`.
+  `{ id: '@acme/browser-host', reason: 'version-mismatch', installed: '0.4.0' }`.
 - **Webpilot uninstalled later.** The four tools disappear from `job-scout`
   sessions and the entry is reported as `not-installed` again. The job kit
   keeps loading.
@@ -334,11 +334,11 @@ Each of these edits makes the install fail while Webpilot is installed:
 
 - adding `webpilot_type` to `tools`: Webpilot exposes no tool with that MCP
   name (`requires.apps[0].tools[4]: "webpilot_type" is not exposed by
-  "@acme/webpilot"`);
+  "@acme/browser-host"`);
 - writing a tool id instead of its MCP name, such as `webpilot.navigate` or
   `imported:browser/browser_screenshot`: the loader refuses it as not an
   MCP name, whether or not Webpilot is installed.
 
-Writing `requires: ['@acme/webpilot']` instead declares the dependency
+Writing `requires: ['@acme/browser-host']` instead declares the dependency
 only: the install reports a missing Webpilot the same way, and grants
 nothing even when Webpilot is installed.
