@@ -743,139 +743,6 @@ credits on the way.
     in a leg with a deterministic id, and MUST NOT be minted twice nor
     written off as lost.
 
-### Overdraft and the repay verb (normative)
-
-> **Amendment: the overdraft limit and the `repay` verb.** Rule 33 keeps the
-> journal the only record of money, and rule 34 keeps going negative a
-> property of a lot's floor, never a mode of a spend. The account-level half
-> was missing: how far an account may spend past its holdings, where the debt
-> lives, and how it is settled. This amendment adds all three: an overdraft
-> limit read at the moment of the spend, one debt lot per account and per
-> asset, and a single compensation rule that extinguishes the debt at the
-> next entry of credits. It is optional: a host that declares no `overdraft`
-> keeps the current behaviour exactly, an absent field changes nothing for
-> it, and no clause below binds it. The clauses are numbered O1 to O12
-> locally, so the stable rule numbers stay citeable.
-
-Everything below is per account and per asset.
-
-**O1. Capacity.** For a given spend (an asset, a category), the account's
-spend capacity is:
-
-`max(0, Σ max(0, remaining − reserved − floor) over the usable owned lots + limit − debt − committed)`
-
-The sum counts only the lots the account owns and the spend may draw: same
-asset, partition eligible for the category and the qualifiers (AIP-49
-`spendOn`, `qualify`); the debt lot is never in the sum. `debt` is minus the
-remaining of the debt lot; `committed` is what is reserved on it; `limit` is
-resolved by O8. An absent limit (while `overdraft` names the asset) is
-unbounded, the postpaid account of today; a limit of 0 is prepaid: the
-account never spends past its holdings. `committed` is subtracted in every
-affordability mode, `balance` included: a check that ignores an open
-reservation on the debt lot would promise the same headroom twice. When
-every floor is 0 and every lot is usable, the formula is
-`max(0, position + limit)`.
-
-**O2. Spend.** A spend's amount is capped by O1. The owned lots are drawn
-first (the AIP-49 normative order already draws short lots last) and the
-debt lot covers the rest: `burn` for a direct debit, `reserve` for a hold; a
-hold on the debt lot is bounded by O1, not by the lot's capacity, which a
-`null` floor leaves unbounded. Capture, release and sweep are unchanged
-(rules 53 to 56). An overrun is never captured (rule 53 returns it): the
-host debits it through its own path (itself capped by O1) or records it
-as a loss. An outgoing transfer (rule 58) draws owned lots only: the debt
-lot is never a source, an account never allocates credit it does not hold.
-
-**O3. Compensation.** At the end of every engine write that lands owned
-credits on the account, if the account has a debt, the same write
-extinguishes it: `k = min(debt, unreserved unrestricted owned credits)`, a
-`burn` of `k` on the owned lots (expiring first) and a `repay` of `k` on the
-debt lot. One function, called by every entry path: a payment, a renewal, a
-grant (a `top-up` after its erase step), an incoming transfer, a give-back
-(a reversed refund, a won dispute), and the capture of a hold. Restricted
-credits (a bonus lot, a partition the spend cannot draw) never compensate.
-The compensation events carry the cause of the entry that triggered them
-and their own origin, so a report never counts them as a purchase or as
-usage. Compensation only extinguishes: it never creates credits, never
-changes an expiry and never touches a payment's link; a lot bought keeps
-its expiry and its cause for the part the burn did not take. An entry that
-lands while a reservation is open on the debt lot and the lot carries no
-debt compensates nothing: a reservation on the debt lot does not change its
-remaining, so nothing is due before the consumption
-(BILL-OVERDRAFT-HOLD-RECHARGE-RELEASE).
-
-**O4. The debt lot is created once.** At the first spend past the holdings
-(a debit or a hold), the same commit creates the debt lot of the account and
-the asset: a `mint` of amount 0 (the storage accepts it,
-`STORE-MINT-ZERO`) with a fixed id derived from the account and the
-asset, `floor: null`, no expiry, in a partition of its own that carries no
-expiry rule. It is never re-created: a second `mint` on its id is refused
-(AIP-49, storage port contract, clause 3, `STORE-MINT-ONCE`), and the fixed
-id means a replay after a crash writes the same lot, not a second one.
-Reserving on it is legal: a lot's reserve is bounded by its capacity, not
-by its remaining (AIP-49 clause 1, `STORE-RESERVE-SHORT`).
-
-**O5. The `repay` verb.** The ninth journal verb (AIP-49, amendment *Lot
-floors*): it raises a lot's remaining and nothing else. Its guard is the
-storage's (AIP-49, storage port contract, clause 4, `STORE-REPAY-GUARD`):
-valid only on a lot with a negative or `null` floor, and the remaining may
-not pass above 0: the verb settles a debt, it never mints. The engine
-writes it from the compensation of O3; nothing else in this AIP writes it.
-A manual repayment is a hand-written movement (Connecting a host, clause 8):
-an act of named people.
-
-**O6. A lot is created once, every lot.** A `mint` / `convert_in` on an
-existing lot id is refused by the storage (AIP-49, storage port contract,
-clause 3), whatever the lot: a bonus lot, a grant lot, a debt lot. No path
-can reset a lot by re-minting it, and the debt lot carries its debt for as
-long as the account exists.
-
-**O7. The limit is bounded only by the engine.** A `null` floor leaves the
-storage guard nothing to hold on the debt lot (AIP-49 clause 2), and the
-limit is not a journal write: O1 is therefore evaluated inside the one unit
-of work per account (AIP-49 amendment A-UNIT), and its proof is two
-connections spending at the exact limit; one passes, the other is refused
-(BILL-OVERDRAFT-CONC).
-
-**O8. Three tiers, their history, who may change them.** The limit of an
-account for an asset is the first value present, walking down: the
-account's own limit (a setting the host keeps on its side, never in the
-manifest), then the `overdraft` of the offer whose period is open on the
-account (the smallest wins when several do: a limit is a bound, not a
-benefit), then the application block. Absent at every tier, while
-`overdraft` names the asset: unbounded. The parser rejects a limit that
-names an undeclared asset (rule 21). Every change of an account limit is
-appended to a history the host keeps beside the journal (a limit is a
-setting, not money, and the journal is the only record of money, rule 33)
-and is the act of named people, logged as clause 8 of Connecting a host
-requires. The manifest tiers change with the manifest (rule 23 bumps
-`version`); the account tier changes without redeploying anything.
-
-**O9. Two numbers, one check.** The position is the journal's
-`spendableBalance` (AIP-49): it may be negative. The capacity is O1. A
-screen shows the position; the engine decides on the capacity. No new
-accessor. An affordability check (`balance` mode included, per O1) may
-answer yes where the hold it precedes is refused: the balance mode ignores
-reservations on owned lots, which is already true of a prepaid account
-today. A check's yes therefore authorizes nothing; only the hold or the
-debit moves money (rules 33, 53).
-
-**O10. Refund of a purchase that extinguished a debt.** Rule 6 is
-unchanged and the debt does not come back: the reclaim takes at most what
-the purchased lot still holds (its unreserved remaining), never what the
-compensation burned; the difference is the host's loss, and the host
-records it (BILL-OVERDRAFT-REFUND).
-
-**O11. Lowering a limit under a standing debt** changes nothing
-retroactively: the debt stands, the capacity is 0 until the debt is under
-the limit, and the next entry of credits compensates first (O3). A limit
-change never writes to the journal and never reclaims credits
-(BILL-OVERDRAFT-LOWER-LIMIT).
-
-**O12. Open dispute.** While a dispute is open on an account (rule 47),
-the resolved limit counts as 0 for that account: a dispute freezes credits,
-and the overdraft must not fund what the frozen credits cannot cover.
-
 ### Connecting a host (normative)
 
 > **Amendment: the recipe for connecting a host application.** The rules
@@ -1088,6 +955,139 @@ cannot bill, so it does not start at all.
     behind are the host's; the requirement is that the restore has been
     actually run against a backup of this schema, and is run again at
     every change of it.
+
+### Overdraft and the repay verb (normative)
+
+> **Amendment: the overdraft limit and the `repay` verb.** Rule 33 keeps the
+> journal the only record of money, and rule 34 keeps going negative a
+> property of a lot's floor, never a mode of a spend. The account-level half
+> was missing: how far an account may spend past its holdings, where the debt
+> lives, and how it is settled. This amendment adds all three: an overdraft
+> limit read at the moment of the spend, one debt lot per account and per
+> asset, and a single compensation rule that extinguishes the debt at the
+> next entry of credits. It is optional: a host that declares no `overdraft`
+> keeps the current behaviour exactly, an absent field changes nothing for
+> it, and no clause below binds it. The clauses are numbered O1 to O12
+> locally, so the stable rule numbers stay citeable.
+
+Everything below is per account and per asset.
+
+**O1. Capacity.** For a given spend (an asset, a category), the account's
+spend capacity is:
+
+`max(0, Σ max(0, remaining − reserved − floor) over the usable owned lots + limit − debt − committed)`
+
+The sum counts only the lots the account owns and the spend may draw: same
+asset, partition eligible for the category and the qualifiers (AIP-49
+`spendOn`, `qualify`); the debt lot is never in the sum. `debt` is minus the
+remaining of the debt lot; `committed` is what is reserved on it; `limit` is
+resolved by O8. An absent limit (while `overdraft` names the asset) is
+unbounded, the postpaid account of today; a limit of 0 is prepaid: the
+account never spends past its holdings. `committed` is subtracted in every
+affordability mode, `balance` included: a check that ignores an open
+reservation on the debt lot would promise the same headroom twice. When
+every floor is 0 and every lot is usable, the formula is
+`max(0, position + limit)`.
+
+**O2. Spend.** A spend's amount is capped by O1. The owned lots are drawn
+first (the AIP-49 normative order already draws short lots last) and the
+debt lot covers the rest: `burn` for a direct debit, `reserve` for a hold; a
+hold on the debt lot is bounded by O1, not by the lot's capacity, which a
+`null` floor leaves unbounded. Capture, release and sweep are unchanged
+(rules 53 to 56). An overrun is never captured (rule 53 returns it): the
+host debits it through its own path (itself capped by O1) or records it
+as a loss. An outgoing transfer (rule 58) draws owned lots only: the debt
+lot is never a source, an account never allocates credit it does not hold.
+
+**O3. Compensation.** At the end of every engine write that lands owned
+credits on the account, if the account has a debt, the same write
+extinguishes it: `k = min(debt, unreserved unrestricted owned credits)`, a
+`burn` of `k` on the owned lots (expiring first) and a `repay` of `k` on the
+debt lot. One function, called by every entry path: a payment, a renewal, a
+grant (a `top-up` after its erase step), an incoming transfer, a give-back
+(a reversed refund, a won dispute), and the capture of a hold. Restricted
+credits (a bonus lot, a partition the spend cannot draw) never compensate.
+The compensation events carry the cause of the entry that triggered them
+and their own origin, so a report never counts them as a purchase or as
+usage. Compensation only extinguishes: it never creates credits, never
+changes an expiry and never touches a payment's link; a lot bought keeps
+its expiry and its cause for the part the burn did not take. An entry that
+lands while a reservation is open on the debt lot and the lot carries no
+debt compensates nothing: a reservation on the debt lot does not change its
+remaining, so nothing is due before the consumption
+(BILL-OVERDRAFT-HOLD-RECHARGE-RELEASE).
+
+**O4. The debt lot is created once.** At the first spend past the holdings
+(a debit or a hold), the same commit creates the debt lot of the account and
+the asset: a `mint` of amount 0 (the storage accepts it,
+`STORE-MINT-ZERO`) with a fixed id derived from the account and the
+asset, `floor: null`, no expiry, in a partition of its own that carries no
+expiry rule. It is never re-created: a second `mint` on its id is refused
+(AIP-49, storage port contract, clause 3, `STORE-MINT-ONCE`), and the fixed
+id means a replay after a crash writes the same lot, not a second one.
+Reserving on it is legal: a lot's reserve is bounded by its capacity, not
+by its remaining (AIP-49 clause 1, `STORE-RESERVE-SHORT`).
+
+**O5. The `repay` verb.** The ninth journal verb (AIP-49, amendment *Lot
+floors*): it raises a lot's remaining and nothing else. Its guard is the
+storage's (AIP-49, storage port contract, clause 4, `STORE-REPAY-GUARD`):
+valid only on a lot with a negative or `null` floor, and the remaining may
+not pass above 0: the verb settles a debt, it never mints. The engine
+writes it from the compensation of O3; nothing else in this AIP writes it.
+A manual repayment is a hand-written movement (Connecting a host, clause 8):
+an act of named people.
+
+**O6. A lot is created once, every lot.** A `mint` / `convert_in` on an
+existing lot id is refused by the storage (AIP-49, storage port contract,
+clause 3), whatever the lot: a bonus lot, a grant lot, a debt lot. No path
+can reset a lot by re-minting it, and the debt lot carries its debt for as
+long as the account exists.
+
+**O7. The limit is bounded only by the engine.** A `null` floor leaves the
+storage guard nothing to hold on the debt lot (AIP-49 clause 2), and the
+limit is not a journal write: O1 is therefore evaluated inside the one unit
+of work per account (AIP-49 amendment A-UNIT), and its proof is two
+connections spending at the exact limit; one passes, the other is refused
+(BILL-OVERDRAFT-CONC).
+
+**O8. Three tiers, their history, who may change them.** The limit of an
+account for an asset is the first value present, walking down: the
+account's own limit (a setting the host keeps on its side, never in the
+manifest), then the `overdraft` of the offer whose period is open on the
+account (the smallest wins when several do: a limit is a bound, not a
+benefit), then the application block. Absent at every tier, while
+`overdraft` names the asset: unbounded. The parser rejects a limit that
+names an undeclared asset (rule 21). Every change of an account limit is
+appended to a history the host keeps beside the journal (a limit is a
+setting, not money, and the journal is the only record of money, rule 33)
+and is the act of named people, logged as clause 8 of Connecting a host
+requires. The manifest tiers change with the manifest (rule 23 bumps
+`version`); the account tier changes without redeploying anything.
+
+**O9. Two numbers, one check.** The position is the journal's
+`spendableBalance` (AIP-49): it may be negative. The capacity is O1. A
+screen shows the position; the engine decides on the capacity. No new
+accessor. An affordability check (`balance` mode included, per O1) may
+answer yes where the hold it precedes is refused: the balance mode ignores
+reservations on owned lots, which is already true of a prepaid account
+today. A check's yes therefore authorizes nothing; only the hold or the
+debit moves money (rules 33, 53).
+
+**O10. Refund of a purchase that extinguished a debt.** Rule 6 is
+unchanged and the debt does not come back: the reclaim takes at most what
+the purchased lot still holds (its unreserved remaining), never what the
+compensation burned; the difference is the host's loss, and the host
+records it (BILL-OVERDRAFT-REFUND).
+
+**O11. Lowering a limit under a standing debt** changes nothing
+retroactively: the debt stands, the capacity is 0 until the debt is under
+the limit, and the next entry of credits compensates first (O3). A limit
+change never writes to the journal and never reclaims credits
+(BILL-OVERDRAFT-LOWER-LIMIT).
+
+**O12. Open dispute.** While a dispute is open on an account (rule 47),
+the resolved limit counts as 0 for that account: a dispute freezes credits,
+and the overdraft must not fund what the frozen credits cannot cover.
 
 ### Writing an overlay (informative)
 
