@@ -724,6 +724,84 @@ credits on the way.
     in a leg with a deterministic id, and MUST NOT be minted twice nor
     written off as lost.
 
+### Connecting a host (normative)
+
+> **Amendment: the recipe for connecting a host application.** The rules
+> above say what the engine does once a host is connected, and §Writing an
+> overlay says what a host's own policy looks like; neither said what a
+> product must assemble to be connected at all. This section is that
+> recipe, and it is normative: eight pieces, in the order a host meets
+> them, then the startup refusals that stop a host when one is missing. It
+> binds the host application; the engine (the core of this AIP on the
+> AIP-49 journal) keeps its invariants (rules 36 to 39) whatever the
+> wiring.
+
+1. **The settings file.** A host's billing settings live in its `BILLING.md`
+   (§File location): the assets, offers, grants, payer, usage categories
+   and rails of §Frontmatter. No secret is ever written in it. A rail names
+   environment variables (rule 24), and every value that grants access
+   (a key, a token, a password) lives in the host's secret store (AIP-19).
+
+2. **The connection.** The journal lives in the host's database, in a
+   schema dedicated to it. The engine connects through one SQL role created
+   for that purpose, with the least privileges that suffice, owner of the
+   schema and of nothing else. The schema is named explicitly, in the
+   connector's configuration and in every statement it issues; nothing
+   depends on the database's `search_path`. The connection pool and the
+   encryption of the link are provided by the host; the connector receives
+   an open pool, never the job of finding credentials. The role's secret
+   stays in the host's secret store (clause 1).
+
+3. **The migrations.** The connector ships its schema as migrations, and
+   the host's own migrator plays them, at startup or at deployment, in the
+   host's migration chain. Pushing a schema without a migration
+   (`drizzle-kit push` and its equivalents) is forbidden: the shape of the
+   journal must be reproducible from the migration history alone, so it
+   can be reviewed, replayed and rolled back.
+
+4. **The payment connectors.** A connected host names one or more payment
+   connectors: the rails of its manifest, each served by a
+   `SettlementProvider` the registry knows (§Adapters). With them it
+   states the address that receives the rails' notifications, the endpoint
+   the host serves through `verifyWebhook` (rule 1): a money fact enters by
+   that door or not at all.
+
+5. **The usage events.** The host translates its own actions into usage
+   events. Each action the manifest prices is emitted as an event the
+   categories of §Usage and spend can price; an action no category prices
+   is refused by the engine (rule 32), never treated as free. The
+   translation is the host's code; the price is data.
+
+6. **The engine calls.** For every billable action the host calls the
+   engine in one of three shapes, and it names which: a check before the
+   work (the event is priced and the balance is read, and nothing moves);
+   a hold (reserve, then settle to the real cost or release: rule 33,
+   rules 53 to 56); or a direct debit (burn). The shape is the host's
+   choice per action; the invariants (rules 36 to 39) hold in all three.
+
+7. **The contract tests.** The host runs the implementation's contract
+   tests in its own CI, at every bump of the implementation's version: the
+   invariants (rules 36 to 39), the hold cases (HOLD-8 to HOLD-14) and the
+   suites of §Conformance, against its real Postgres, on two connections
+   at once. Two, not one: serialization and visibility between concurrent
+   connections are behaviours of the store, and a single connection cannot
+   exercise them.
+
+8. **Who may write a movement or change a limit.** A movement written by
+   hand (a correction, a manual credit: a journal write no rail fact
+   caused) and a change of limit (a cap, a floor, a `marginFloor`) are
+   acts of named people. The host keeps the list of who may, on its side,
+   and logs every exercise of that right: who, what, when. Nothing in the
+   manifest and nothing in the engine widens that list.
+
+**Startup refusals.** A connected host refuses to start, naming the piece,
+when the `BILLING.md` is absent or invalid (the rejections of rule 21),
+when the connection cannot be opened, when the migrations are not applied,
+or when a named connector has no `SettlementProvider` in the registry
+(rule 50 refuses the same way, as rule 24 does for a missing environment
+variable). A host that started half-connected would serve traffic it
+cannot bill, so it does not start at all.
+
 ### Writing an overlay (informative)
 
 A host's own billing rules (its packs and bonuses, expiries, caps, overdraft
