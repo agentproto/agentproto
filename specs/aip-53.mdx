@@ -1887,6 +1887,75 @@ whatever the device's grant. Absent, or `true`, leaves the decision to the grant
 host MAY change that default for apps that declare nothing; the reference host
 keeps them open while it is used among trusted devices only.
 
+### The 2026-11-30 link-token amendment (draft)
+
+A host that reaches its human over a channel (a messaging adapter, a
+bot, the transport of the REACH AIP, `reach/v1`) needs to hand them
+one link that opens a single installed app's UI — an approval page —
+away from the host's own trust boundary, with the host's bearer never
+riding on the link. This amendment writes the link tokens into the
+canonical text: the minimum a decision surface needs, nothing more.
+
+**Two kinds, one key.** A link token is
+`base64url(JSON payload) + "." + hex(HMAC-SHA256(payload))`, keyed by
+a 32-byte host key generated on first use, stored mode `0600`, never
+echoed, never logged. The payload carries `kind`, so one kind can
+never be mistaken for the other:
+
+| Kind | Minted by | Accepted by | Lives |
+|---|---|---|---|
+| `link` | a privileged host operation (the reference: `app_link_mint`) | the exchange route only | until its own `exp` (default 1 hour RECOMMENDED), reusable |
+| `session` | the exchange route, after the identity check | the scoped tool dispatch and the paired read route | short-lived (default 30 minutes, hard cap 24 hours) |
+
+A `link` token is never, by itself, enough to call a tool or read a
+session: it commits, in advance, to the one account allowed to open
+it. A `session` token is the only thing the scoped paths accept. The
+minting operation is privileged: it MUST NOT appear in any app's
+`ui.tools`, and the app tool-call path MUST refuse it by name.
+
+**Claims.** A link is about a session (`sessionId`), about what the
+app pins (for example an `approvalId`), or both; at least one is
+required. A host MAY carry further claims — at most 8, names of
+letters, digits and underscores starting with a letter and at most 32
+characters, values 1 to 200 characters. The host's own claim names
+(the identity claim, the TTL claims, `exp`, `kind`, `appId`, and the
+audit claims) are reserved and MUST be refused in the generic claims
+map.
+
+**The exchange.** The opener presents the link token plus a fresh
+identity proof signed by a credential the host itself holds (the
+reference: a Telegram Mini App `initData`, verified against the
+stored bot credential, max age 300 seconds RECOMMENDED). The proof's
+user id MUST equal the identity the link claimed. Only on that match
+does the host mint the `session` token, scoped to exactly the link's
+`appId` and claims. Fail-closed at every step, and every attempt,
+success and failure, is audited without the token values. A link
+stays reusable until its own `exp`: every exchange needs a fresh
+proof, so a leaked link alone is useless.
+
+**Scoping (`ui.toolScope`).** An app that wants its UI called through
+a link declares `ui.toolScope`: each entry a tool id from its own
+`ui.tools` allowlist, mapping argument names to `$link.<claim>` pins.
+A scoped call is dispatched only when the tool is allowlisted AND
+every pinned argument equals the session token's claim. An app with
+no `ui.toolScope` gets no link minted for it.
+
+**Decision surfaces.** The `approvalId` claim pins which approval the
+page is about. Opening the page is never a decision: deciding stays
+with a channel the request declared ([AIP-7](/docs/aip-7)), and the
+exchange's verified identity is recorded as evidence on the decision.
+A page opened through a link neither widens the app's allowlist nor
+carries any member a tab does not have (the Installable UI rule holds
+here too).
+
+**Threat model.** A forwarded, screenshotted, or stolen link token is
+useless without controlling the named account; the proof's signature
+is what makes the identity unforgeable, not anything the link hides.
+Out of the guarantee: a stolen host-held credential can forge proofs
+for any id; an issued `session` token runs to its own (short) expiry;
+and nothing here authenticates the messaging platform's own
+infrastructure. Signature comparison MUST be constant-time.
+
 ### Installable UI
 
 A host that serves a UI surface over HTTP MUST also serve it as an
