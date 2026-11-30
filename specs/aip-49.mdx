@@ -224,9 +224,10 @@ realised on-chain by stamping the deadline into the `bytes32` partition id.
 ### Journal + lots
 
 Verbs (`event_kind`): `mint · burn · reserve · capture · release · convert_in ·
-convert_out · transfer`. A `convert` emits a correlated `convert_out` +
+convert_out · transfer · repay`. A `convert` emits a correlated `convert_out` +
 `convert_in` pair atomically; a hold is `reserve` then `capture` (settle) or
-`release` (return). `fold(events, now)` projects lots
+`release` (return); a `repay` raises the `remaining` of a short lot back
+towards zero (see *Lot floors*). `fold(events, now)` projects lots
 `{ original, remaining, reserved, expiresAt?, status }`; the **net position** for
 an asset = Σ(remaining − reserved) over unexpired lots (the `spendableBalance`
 accessor). Exhausted lots are NOT skipped: a normal one contributes 0, but a
@@ -281,6 +282,21 @@ clearing counter — that meaning is the host's decision, carried only in
 the floor it mints. The primitive enforces the arithmetic (bounds,
 exhaustion, spend ordering), never the semantics.
 
+> **Amendment — the `repay` verb.** Every verb above either mints a lot or
+> lowers its `remaining` or its `reserved`; none raises the `remaining` of
+> an existing lot, so a debt carried by a short lot could never be settled
+> inside the journal. `repay` closes that gap. A `repay` event adds its
+> `amount` to its target lot's `remaining` and to nothing else; it is the
+> only verb that raises a remaining. It is guarded like any other commit
+> (clause 4 of the storage port contract below): refused on a lot whose
+> floor is neither negative nor `null` — a normal lot was never drawn
+> short, so there is nothing to repay — and refused when the `remaining`
+> would pass above 0: `repay` restores what a draw took, it never mints.
+> The primitive stays asset-agnostic: what a repayment means and when one
+> fires are the caller's decision (a billing core states one such policy,
+> AIP-74 §Overdraft and the repay verb: an entry of credits extinguishes a
+> standing debt first); the primitive enforces only the arithmetic.
+
 #### Net position vs spend capacity
 
 Floors split one number into two, and an implementation MUST NOT substitute
@@ -303,6 +319,21 @@ liability. Spend admission uses the **spend capacity**.
 An unbounded short lot (`floor: null`) has `floorOf → −∞`, hence spend capacity
 `Infinity`. This is intended, and it is why spend capacity MUST be evaluated per
 lot against a concrete requested amount rather than aggregated for display.
+
+> **Amendment — an account limit may bound the total draw on an unbounded
+> lot.** Clause 2 of the storage port contract leaves the guard nothing to
+> hold for a `null`-floor lot, so a host that mints one has, per lot, no
+> bound at all. The bound a host can still choose is an **account limit**:
+> a setting read at the moment of the spend — never a journal write —
+> that caps how far the account may be drawn below zero over the lots of
+> one asset. Because it is not a journal write, it is evaluated inside the
+> one unit of work per account (amendment A-UNIT), where
+> read-compute-write is serialized: two concurrent spends cannot both
+> spend the same headroom. The primitive itself guarantees only that the
+> numbers stay distinct — the floor bounds the lot, the limit bounds the
+> account, and neither is the other; a core that offers a limit states its
+> resolution and its conformance cases (AIP-74 §Overdraft and the repay
+> verb).
 
 ### Coalescing (intra-asset spend)
 
@@ -363,7 +394,7 @@ inbound / `pay` outbound, per asset), `RatePort` (universal rate oracle),
 
 `commit(accountId, events)` is atomic and serialized per account, and an
 implementation MUST refuse — writing nothing — a commit that breaks any of
-three clauses:
+four clauses:
 
 1. **Never below the lot's floor.** A commit that would drive any lot's
    `remaining − reserved` below that lot's floor is refused. An absent floor is
@@ -382,6 +413,11 @@ three clauses:
    whose `lotId` already exists in the projection is refused: the fold would
    silently replace the lot, rewriting history. Nothing in the kit re-creates a
    lot, so a kit-driven path never trips this clause.
+4. **A `repay` never crosses zero and never touches a whole lot
+   (`STORE-REPAY-GUARD`).** A `repay` event is refused unless the lot it names
+   carries a negative or `null` floor, and unless the lot's `remaining` after
+   the event would be at most 0: a `repay` raises a remaining back towards
+   zero, it never mints and never subsidises a whole lot.
 
 #### One unit of work per account
 
@@ -462,9 +498,10 @@ ineligibility of points),
 `convert` (decimals scaling, restriction accumulation, no-arbitrage cycle
 detection), `authorize` (intent gating, lineage-min), plus the `STORE-*`
 storage contract cases (floor-bounded guard, capacity-bounded reserve,
-mint-once, the targeted key lookup of `STORE-KEY-LOOKUP`, and the per-account
-unit of `STORE-CONC`, `STORE-CONC-COMMIT` and `STORE-CONC-VERSION` played on
-two connections over one shared store)
+mint-once, the `repay` guard (`STORE-REPAY-GUARD`), the targeted key lookup of
+`STORE-KEY-LOOKUP`, and the per-account unit of `STORE-CONC`,
+`STORE-CONC-COMMIT` and `STORE-CONC-VERSION` played on two connections over
+one shared store)
 against the reference in-memory adapter. Exposes `defineAsset` via
 the [AIP-56](/docs/aip-56) `createDoctype` scaffold.
 
