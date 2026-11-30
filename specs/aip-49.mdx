@@ -347,7 +347,8 @@ intersect.
 ### Ports
 
 `StoragePort` (load/commit journal + lots, atomic AND serialized per account,
-optionally across accounts through `commitAcross`, amendment A-ATOMIC;
+optionally across accounts through `commitAcross`, amendment A-ATOMIC, and the
+one unit of work per account, `withAccount`, amendment A-UNIT;
 `spendableBalance` accessor), `SettlementPort` (`charge` inbound / `pay`
 outbound, per asset), `RatePort` (universal rate oracle), `ClockPort`. All I/O is
 confined to these.
@@ -381,6 +382,45 @@ three clauses:
    silently replace the lot, rewriting history. Nothing in the kit re-creates a
    lot, so a kit-driven path never trips this clause.
 
+#### One unit of work per account
+
+> **Amendment A-UNIT — one unit of work per account.** Stated in
+> `packages/wallet/src/ports/storage.port.ts`, pinned by the `STORE-CONC`
+> contract cases of the reference in-memory adapter over a shared store, and
+> by the two-process `STORE-CONC` cases of the billing core (AIP-74) over one
+> SQLite journal.
+
+`withAccount(accountId, unit)` runs a whole read-compute-write for ONE
+account in one unit of work, serialized against every other unit and every
+bare `commit` on the same account, across every connection and every process
+that share the store. An implementation MUST hold all of:
+
+1. **The body is pure to the outside world and safe to re-run.** It reads and
+   writes through this port, and through a state store that shares the
+   storage's transaction, nothing else: an adapter MAY run it again after
+   losing a race.
+2. **Reads and writes of the unit's account join the unit.** A read sees the
+   unit's own staged writes; a write lands when the unit ends; a read or
+   write for another account inside the unit is refused.
+3. **All or nothing.** When the body ends normally its writes land together;
+   when it throws, nothing it wrote lands, journal or state, and the account
+   is free for the next unit. A crash between the journal and a state that
+   enlists (a billing core's subscription periods, its payment-to-account
+   link, its deferred facts) is not a state a host can observe: the replay
+   applies the payment whole, or nothing landed.
+4. **Re-entrant on the same account and connection.** A `withAccount` for
+   the same account inside a running unit joins it; for another account it
+   is refused.
+
+The serialization mechanism is the adapter's choice: hold the account row for
+the whole unit inside one transaction (what production adapters do with
+`SELECT ... FOR UPDATE`), or read the journal's version at the start of each
+attempt, hold no lock while the body runs, and re-run the body when the
+version moved at flush. Either way two units on one account never interleave,
+and no unit writes on a stale read. An engine that keeps an in-process queue
+around its calls holds an optimization, not the guarantee: the queue stops at
+the process boundary, the unit holds wherever the store lives.
+
 ## Reference implementation
 
 [`@agentproto/wallet`](https://github.com/agentproto/ts/tree/main/packages/wallet)
@@ -392,7 +432,9 @@ ineligibility of points),
 `convert` (decimals scaling, restriction accumulation, no-arbitrage cycle
 detection), `authorize` (intent gating, lineage-min), plus the `STORE-*`
 storage contract cases (floor-bounded guard, capacity-bounded reserve,
-mint-once) against the reference in-memory adapter. Exposes `defineAsset` via
+mint-once, and the per-account unit of `STORE-CONC`, `STORE-CONC-COMMIT` and
+`STORE-CONC-VERSION` played on two connections over one shared store)
+against the reference in-memory adapter. Exposes `defineAsset` via
 the [AIP-56](/docs/aip-56) `createDoctype` scaffold.
 
 ## Known limitations
