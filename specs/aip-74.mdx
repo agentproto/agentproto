@@ -632,16 +632,16 @@ one sub-case of BILL-RATES-HOST-FX:
 - a key that is the currency of an offer or fiat conversion and is absent from
   `fx` is accepted: `fxRates` then supplies the rate that `fx` does not carry;
 - a key present in both takes the value of `fxRates`;
-- a rate that is absent, `undefined`, `null`, empty, `NaN`, infinite, zero or
-  negative is rejected, so an unset environment variable is a refused start
+- a rate that is absent, `undefined`, `null`, an empty string, a non-numeric
+  string (`"NaN"`, `"Infinity"`), zero or negative is rejected, so an unset environment variable is a refused start
   and never a silent rate.
 
 A rate is read as text, never as a binary float: the parser takes the source
 text of the YAML scalar of `fx` (`1.18` is the decimal 1.18; a parser that has
 already turned it into a float is not conformant, and a host MAY write the
-value as a string, `"1.18"`). `fxRates` accepts only strings and exact
-rationals: a JavaScript `number` is rejected, whatever its value, so that no
-rate passes through a binary float. The canonical form of a rate, for E7 and
+value as a string, `"1.18"`). `fxRates` accepts only decimal strings: a JavaScript
+`number` or any other type is rejected, whatever its value, so that no rate
+passes through a binary float. The canonical form of a rate, for E7 and
 for the digest below, is its decimal string without exponent, without a
 leading `+`, without leading or trailing zeros after the point (1.18, never
 1.180 or 1.1800), and without a point when the value is whole (118). The
@@ -717,9 +717,8 @@ credit asset is created. Both entries mint lots of the same asset.
 `out` of rule 9, `floor(in × ratio × 10^(decimals(to) − decimals(from)))`, in
 minor units of the destination asset. `ratio` is built from
 `anchor.creditsPerUnit` and the `fx` or `fxRates` value (rule 26), and these
-values are read as exact decimals (a decimal string, or a rational), never as
-binary floating point: the product is computed in integers or rationals and
-the floor is taken once on the exact result. A rate of 118.00000000000001 and
+values are read as exact decimals (a decimal string), never as binary
+floating point: the product is computed in integers and the floor is taken once on the exact result. A rate of 118.00000000000001 and
 a rate of 118 therefore give different amounts where they differ, and neither
 is rounded to the other first. The gap lost to the floor is borne by the buyer
 and is strictly less than one minor unit of the destination asset. It is never
