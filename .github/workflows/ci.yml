@@ -40,6 +40,29 @@ jobs:
         # production build for five weeks with nothing red over here.
         run: node scripts/check-mdx-safe.mjs .
 
+  check-mdx-compile:
+    name: Specs compile as MDX
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the MDX compiler (not saved)
+        run: npm install --no-save --no-package-lock @mdx-js/mdx@3.1.1
+
+      - name: Every specs/*.mdx compiles
+        # Same compile call agentproto.sh makes on the synced files. The
+        # grep-based check-mdx-safe above only knows two constructs; this
+        # one rejects any page the site could not build (an unclosed code
+        # fence, a bare `<` or `{` in prose, an unclosed tag).
+        run: node scripts/check-mdx-compile.mjs .
+
   check-aip-refs:
     name: Validate inter-AIP references
     runs-on: ubuntu-latest
