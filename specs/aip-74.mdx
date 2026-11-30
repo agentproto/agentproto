@@ -576,17 +576,22 @@ field is added to `BILLING.schema.json` together with the parser that reads it
 
 ```yaml
 usage:
-  defaults: { margin: 1.5, floorMinor: 0 }   # example values: the AIP sets none
+  defaults: { margin: 1.5, floorMinor: 0, preflight: balance }   # example values: the AIP sets none
   categories:
     - id: llm
       match: { kind: llm }
       cost: { source: measured }            # measured | fixed | catalog
       marginFloor: 1.1
+      preflight: spendable                   # none | balance | spendable (A-AFFORD)
+      payer: inherit                         # inherit | self | hierarchy/v1
     - id: messaging-fee
       match: { kind: messaging-fee }
       cost: { source: measured }
       margin: at-cost                        # margin 1.0, nothing overrides it
       floorMinor: 0
+  caps:                                      # A-CAP
+    - { id: llm-daily, scope: account, measure: credits, window: P1D, max: 500, action: refuse, applies: [llm] }
+    - { id: spend-alert, scope: platform, measure: providerCost, window: P1M, above: 1000, action: alert }
 ```
 
 **Money is not pluggable like the rest.** The primitives (price, hold, settle,
@@ -793,7 +798,7 @@ credits on the way.
 
 6. **The engine calls.** For every billable action the host calls the
    engine in one of three shapes, and it names which: a check before the
-   work (A-AFFORD prices the event and applies the configured check without a write);
+   work (preflight, A-AFFORD: it prices the event and applies the configured check without a write);
    a hold (reserve, then settle to the real cost or release: rule 33,
    rules 53 to 56); or a direct debit (burn). The shape is the host's
    choice per action; the invariants (rules 36 to 39) hold in all three.
@@ -956,6 +961,23 @@ cannot bill, so it does not start at all.
     actually run against a backup of this schema, and is run again at
     every change of it.
 
+11. **Cap usage is counted once and kept whole.** The `cap_usage` rows
+    (A-CAP) are the meter. The store keeps one row per action key: a
+    second record of a key adds nothing, and concurrent additions of
+    distinct keys are all kept, none lost to a last-writer-wins
+    overwrite. A recorded row is visible to every connection and process
+    that reads after the record returns. A row carries the admitted
+    clock instant, the acting account, the category, the measures and a
+    `request_hash` over the acting account, the category and the
+    measured amounts. A refusing-cap admission writes its decision and
+    this row in one operation (CAP4). The decision replayed for an
+    admitted key is rebuilt from the row alone. Only admissions are
+    stored: a refused attempt leaves nothing, so replaying a refused key
+    evaluates the caps again against the current usage. Pinned by
+    STORE-CAP-COUNTER (concurrent additions of distinct keys all kept,
+    one key counted once, a row visible to the next read from another
+    connection) and, for the atomic admission, by BILL-CAP-REFUSE-CONC.
+
 ### Overdraft and the repay verb (normative)
 
 > **Amendment: the overdraft limit and the `repay` verb.** Rule 33 keeps the
@@ -1096,22 +1118,24 @@ prices the event under rules 29 to 32 and resolves the payer for the
 matched category. A category's `payer` MAY name any supported payer
 strategy. An absent value or `inherit` uses the manifest's
 `payer.strategy` (rules 19 and 20 still apply). The check mode is the
-first of the category's `preflight`, `usage.defaults.preflight`,
-`payer.affordability` and `balance`. An unpriced event or an unresolved
+first present of the category's `preflight`, `usage.defaults.preflight`
+and `payer.affordability`; otherwise `balance`. `none` is possible only
+through the category or the defaults, since `payer.affordability` admits
+`balance` and `spendable` alone. An unpriced event or an unresolved
 payer fails the check in every mode. The caller MAY supply an alternate
 amount to check, for example the worst-case amount for a subsequent hold.
 That amount MUST be a non-negative integer in minor units of
 `primaryAsset`. It does not change the price.
 
 **AF2. Read available funds.** `none` skips the funds check.
-`balance` counts the remaining headroom down to the lot floors before
+`balance` counts the remaining headroom (O1 defines the capacity) down to the lot floors before
 subtracting reservations. `spendable` subtracts reservations, including
 dispute freezes. Both compare the sum for the primary asset against the
 amount checked, excluding expired lots and counting no negative
 headroom. The read uses the current lot projection (rule 57). For an
 asset with `overdraft`, O1 and O9 govern both modes: apply the spend's
 eligibility, count the resolved limit and subtract debt and committed
-headroom on the debt lot. Only `balance` may ignore reservations on
+headroom on the debt lot (the debt lot of O9). Only `balance` may ignore reservations on
 owned lots.
 
 **AF3. A check writes nothing.** Success identifies the payer, category,
@@ -1131,18 +1155,26 @@ applicable. Preflight and cap admission are separate operations.
 (`alert` or `refuse`). Optional `applies` names a nonempty list of
 declared usage categories. Omit it to match every category. The parser
 MUST reject invalid declarations and an unknown category. Only account
-and platform caps may have a `window`, an ISO 8601 duration.
+and platform caps may have a `window`, an ISO 8601 duration that MUST
+be strictly positive (the parser rejects `P0D` and the like; the schema
+checks the form only).
 
 **CAP2. Measure and scope.** A cap is hit when the sum including the
 candidate strictly exceeds the threshold. Equality is allowed.
 `credits` measures the priced charge in primary asset major units.
 `providerCost` measures provider cost converted to anchor currency
 major units before margin, price floor and charge rounding.
-`action` compares the candidate alone. `account` aggregates by the
+`action` compares the candidate alone: it is evaluated from the
+candidate's own measure, without reading history and before any store
+lock is taken, and its refusal writes nothing. The measure of an
+admitted action is stored with its entry, so later account and platform
+sums include it. `account` aggregates by the
 acting account of the event, even when another account pays. `platform`
 aggregates across all acting accounts in the product. The same category
 filter applies to the candidate and to the history. A window slides
-back from the admission clock, including its lower boundary. Years
+back from the admission clock, including its lower boundary. That clock
+is the instant supplied to the admission (the suite's clock), never the
+database's `now()`; it is stored as `admitted_at`. Years
 and months step back on the UTC calendar, clamping the day to the
 last day of the resulting month. Weeks, days, hours, minutes and
 seconds are fixed durations. An omitted window counts all history.
@@ -1160,8 +1192,10 @@ cap, checking and counting the admission MUST be one atomic store
 operation across processes. All checks pass and the action is counted
 once, or admission is refused and no usage is counted for that attempt.
 The decision and counted entry for an admitted key MUST land together;
-retry the same key to recover that decision without counting it again.
-A conflicting reuse of an admitted key MUST be refused. An unknown
+retry the same key to recover that decision, rebuilt from the stored
+row, without counting it again. A reuse of an admitted key whose
+`request_hash` differs MUST be refused as a conflict. A refused attempt
+stores nothing, so retrying a refused key evaluates the caps again. An unknown
 outcome cannot authorize work until reconciled. The store MUST
 serialize competing admissions for every shared scope, including
 platform admissions from different accounts. A per-account wallet hold
@@ -1406,9 +1440,10 @@ CREATE TABLE kept_fact (              -- a fact held until its payment lands
 -- the counters, the limits and the indexes (clause 1)
 CREATE TABLE cap_usage (
   action_key        text PRIMARY KEY,
+  request_hash      text NOT NULL,    -- over acting account, category, measures
   acting_account_id text NOT NULL,
   category_id       text NOT NULL,
-  admitted_at       timestamptz NOT NULL,
+  admitted_at       timestamptz NOT NULL, -- the clock given to the admission, never now()
   credits           numeric NOT NULL, -- primary asset major units
   provider_cost     numeric NOT NULL -- anchor currency major units
 );
