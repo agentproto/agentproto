@@ -615,6 +615,116 @@ multi-user signer identity (a host with one local user MAY use a fixed
 signer such as `user:local`, and a multi-user host MUST carry the real
 identity of the deciding human), and linking requests to a work board.
 
+## The 2026-11-30 reach amendment (draft)
+
+This amendment separates announcing from deciding, opens the channel
+registry, states what a human channel must prove, moves the
+presentation preference into the request, and adds a cancellation
+transition. It composes with the REACH AIP (`reach/v1`): announcing is
+transport, and transport is that AIP's subject. Each statement below
+says what it changes in this spec.
+
+### Channels decide, they never announce
+
+§Human channels keeps its rule (a decision MUST come from a declared
+human channel) and loses the reading that a channel says anything
+about who is told:
+
+- `channels` lists the channels that may decide a request, nothing
+  else. An entry never implies that anyone is told the request waits.
+- Announcing is transport, specified by the REACH AIP (`reach/v1`):
+  adapters, routes, receipts. The two registries share no identifier:
+  an AIP-7 channel id has no announcing meaning, and an adapter id has
+  no deciding meaning unless the surface it speaks as is also a
+  declared channel for that request.
+- A host MUST NOT derive announcing behaviour from `channels`, and
+  MUST NOT widen `channels` because an environment was configured to
+  announce. A request's channels remain fixed at request time.
+
+### Channels and surfaces are registered, not hardcoded
+
+- The closed channel list is replaced by a registry the host resolves
+  from configuration. A host registers decision **surfaces**: the
+  declared coupling of a channel (which carries an actor proof) and a
+  presentation form (what the environment renders: native actions, a
+  card, a page).
+- A channel becomes available by configuration alone. The engine keeps
+  only: the request lists surface ids; a surface answered; the actor
+  proof is verified; the answer reaches the state machine of this
+  spec. No environment name, per-environment decide method, or
+  per-environment card state belongs in the engine; implementations
+  live in adapter packages.
+- Existing records keep the channels they were created with; readers
+  MUST stay tolerant of earlier channel ids.
+- This supersedes the Out of scope line "additional channels" of the
+  base text: channels are added by configuration plus an adapter
+  package, each carrying the actor-proof rules of the next section.
+
+### What a human channel must prove
+
+- An MCP `accept` (an elicitation accept, or an app-only tool call
+  arriving over an MCP connection) is NOT a channel in the `channels`
+  sense: it proves that whoever holds the connection's authorization
+  answered, not that a human did.
+- A channel MUST verify an actor proof. Reference proofs: a one-time
+  ticket bound to a rendered card (the `ui_card` rules above), a link
+  token whose exchange verifies the opener against the identity the
+  token claimed ([AIP-53](/docs/aip-53) link tokens), a messaging
+  identity verified by the adapter, or an origin allowlist plus the
+  host's own credential (the `web_click` rules above).
+- An `accept` MAY be recorded as evidence that a page was shown. It
+  never moves a request out of `pending`, and never consumes.
+
+### Preview shape and presentation preference
+
+- The `preview` of a request SHOULD use the shape
+  `{ summary, sections, links, attachments }`, the same convention the
+  REACH AIP carries as its content. Other keys stay on the record for
+  the approval page; as before, `preview` is display-only and is not
+  covered by `payloadHash`.
+- The request, not the renderer, carries the presentation preference:
+  `preview.presentation` is OPTIONAL, `"native"` (a compact rendering
+  whose actions are the ask's options; the default when absent) or
+  `"webview"` (the decision happens on a page; what announces the
+  request carries a link to that page and no immediate decision
+  affordance).
+- A host honors the preference only on surfaces that can render it,
+  and MUST NOT drop a request because its preferred form is
+  unavailable. A rendering that truncates the content MUST carry a
+  working link to the page. A host with no page configured falls back
+  to delivering the full content through the transport it has, with
+  the same decision guarantees, and records the degradation in its
+  transport receipts. Rendering itself belongs to adapters; this
+  section pins what the request declares and what a host must not do.
+
+### Cancellation: `pending -> cancelled`
+
+- `status` gains `cancelled`; the lifecycle gains one arrow,
+  `pending -> cancelled`. Terminal, like `denied` and `expired`: a
+  cancelled request can never be decided and never consumed; a consume
+  is refused as `approval_not_approved`.
+- Cancellation is requested by the producer of the request: the
+  requester (the session that created it, or the operator) MAY cancel
+  its own pending request. The model-callable set of "Agents never
+  decide" gains a fifth operation: cancel a request the caller itself
+  created. Safe by the same argument as the first four: cancel never
+  moves a request toward authorization, only away from it, and
+  decides nothing.
+- The record gains OPTIONAL `supersedeBy` (the id of the replacement
+  request) and `cancelledAt`, both written at cancel time.
+- Cancellation is never a signature. No `signature` is written: a
+  cancellation is not a human decision. The host MUST append an
+  `audit-event` with action `approval:cancelled`, subject
+  `{ kind: "approval", ref: <id> }`, its `input` carrying the
+  `approvalId` and `supersedeBy` when present.
+- The host closes what it announced (the REACH `close` of the
+  announcing receipt) with outcome `cancelled`, so what the human sees
+  stops looking actionable; an adapter edits its card to show the
+  request was replaced.
+- Cancelling a request that is not `pending` is refused
+  (`approval_not_pending`); an existing decision and its signature are
+  never altered by a cancel.
+
 ## Rationale
 
 *To be authored. Defend: hash-chained append-only over signed snapshots,
