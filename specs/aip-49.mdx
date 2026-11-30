@@ -234,6 +234,25 @@ drawn-down short lot carries a negative residual that is a real liability. Once
 floors exist this is no longer the same number as what a spend may draw — see
 *Net position vs spend capacity*.
 
+> **Amendment A-ATOMIC — a transfer between two accounts is one operation.**
+> The `transfer` verb moves value between two principals' journals: an out leg
+> in the source account and an in leg in the destination account, both carrying
+> deterministic ids and the same cause. `StoragePort` MAY implement
+> `commitAcross(entries)`: one commit for the events of several accounts,
+> atomic (every account's events land together or none does) and serialized
+> against a per-account `commit` on every account it touches. The guard
+> clauses of the storage port contract below apply to it as they do to
+> `commit`, for every account it touches. When the store
+> implements it, the transfer of a billing core (AIP-74 `transfers`) is one
+> operation: no reader can observe the value gone from the source journal and
+> not yet in the destination journal, and a crash leaves both legs or neither.
+> Without it the two legs are two ordered commits, the source first, with the
+> same deterministic ids; a replay of the same reference rebuilds the missing
+> destination leg from the leg that landed, so a cut between the two writes
+> never creates or loses value. A store MAY also
+> answer the open reservations of every account from an index (AIP-74
+> STORE-SWEEP), rather than one account's journal at a time.
+
 ### Lot floors (short positions)
 
 > **Amendment — codifies shipped behaviour.** Declared and folded in
@@ -327,7 +346,8 @@ intersect.
 
 ### Ports
 
-`StoragePort` (load/commit journal + lots, atomic AND serialized per account;
+`StoragePort` (load/commit journal + lots, atomic AND serialized per account,
+optionally across accounts through `commitAcross`, amendment A-ATOMIC;
 `spendableBalance` accessor), `SettlementPort` (`charge` inbound / `pay`
 outbound, per asset), `RatePort` (universal rate oracle), `ClockPort`. All I/O is
 confined to these.
