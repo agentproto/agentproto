@@ -973,7 +973,7 @@ counted once by its key. A recorded row is visible to every connection and proce
     `request_hash` over the acting account, the category and the
     measured amounts. The hash input is canonical: each measure is a
     decimal string without exponent, leading plus sign or trailing
-    zeros (`1.50` is `1.5`, zero is `0`), the fields come in the fixed
+    zeros (`1.50` is `1.5`, zero is `0`), the text fields are UTF-8 encoded and come in the fixed
     order account, category, credits, provider cost, joined by a
     newline, and the digest is SHA-256 in lowercase hex, so every
     process computes the same value. A refusing-cap admission writes its decision and
@@ -1125,8 +1125,9 @@ prices the event under rules 29 to 32 and resolves the payer for the
 matched category. A category's `payer` MAY name any supported payer
 strategy. An absent value or `inherit` uses the manifest's
 `payer.strategy` (rules 19 and 20 still apply). A category `payer`
-naming an unknown strategy is not cross-validated by the schema or the
-parser; it fails at resolution, as an unresolved payer. The check mode is the
+naming a vendor strategy the host does not know is refused with the
+manifest, like `payer.strategy` (rule 21); an unresolved payer at run
+time (for example a hierarchy with a corrupted chain) fails the check. The check mode is the
 first present of the category's `preflight`, `usage.defaults.preflight`
 and `payer.affordability`; otherwise `balance`. `none` is possible only
 through the category or the defaults, since `payer.affordability` admits
@@ -1196,7 +1197,8 @@ concurrent additions (STORE-CAP-COUNTER). An error delivering an alert
 does not change admission.
 
 **CAP4. Refuse.** The host MUST obtain a confirmed admission before
-starting work subject to a refusing cap. A refusing cap of scope
+starting work subject to a refusing cap. A replay of an admitted key
+returns its stored decision before any cap is evaluated. A refusing cap of scope
 `action` is evaluated first, before the atomic operation (CAP2); its
 refusal short-circuits the admission and writes nothing. For every
 applicable refusing cap of scope `account` or `platform`, checking and
