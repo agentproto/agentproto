@@ -298,7 +298,8 @@ Manifest
     subscription model; an unknown strategy or vendor model; a grant key
     without `{account}` (or without `{period}` for a schedule); an `anchor`
     currency that is not a declared fiat asset; an offer or fiat conversion whose
-    currency is neither the anchor currency nor a key of `fx`; an asset declared in
+    currency is neither the anchor currency nor a key of `fx` (after the resolution of
+    `fxRates`, E4); an asset declared in
     the file with non-empty `convertEdges`; a duplicate `rails[].id`; a `credits`
     include whose `partition` is undeclared.
 22. Asset refs compare after normalisation (bare ref or `aip://49/`), currency
@@ -600,11 +601,12 @@ annex A (A1) remains optional and changes no balance. The engine exposes the
 remainder through its read of an account's lots (the read built on the AIP-49
 fold). Given an instant, the read returns an **expired remainder**, one line
 per asset: the sum over the account's expired lots of that asset of
-`max(remaining, 0)`, a lot being expired when `expiresAt` is at or before the
-instant. A "statement" in this AIP is that read rendered by a host as
-"expired: n". The `reserved` part of an expired lot is not counted while its
-reservation is open (the hold may still capture it, rule 33) and is counted
-once the reservation is closed. Two reads at the same instant give the same
+`max(remaining − reserved, 0)`, a lot being expired when `expiresAt` is at or
+before the instant. In this section, an "expired-remainder statement" is that
+read rendered by a host as "expired: n"; it is not the postpaid statement of
+AIP-55. The `reserved` part of an expired lot is not counted while its
+reservation is open (the hold may still capture it, rule 33), and is counted
+once the reservation is closed, `reserved` then being 0. Two reads at the same instant give the same
 line, and a read before the expiry gives no such line. The line is a
 projection like the position, not a journal event, and AIP-49 is not amended.
 
@@ -636,18 +638,20 @@ one sub-case of BILL-RATES-HOST-FX:
 From that point the value is a fixed configuration like any `fx` (rule 26): it
 is not re-read while the process runs. A change of a resolved value is a change
 of `fx` for rule 28 and bumps `version` (rule 23). The bump is the host's
-obligation; the parser returns a digest of the resolved rates beside the
-manifest so that the host can store it and notice a change under an unchanged
-`version`. A rate is a setting of the host, never a journal write (rule 33).
+obligation; the parser also returns, beside the manifest, `ratesDigest`, the SHA-256
+(hex) of the canonical JSON of the resolved `fx` entries sorted by currency
+code. It is informative: the host may store it and notice a change under an
+unchanged `version`, and no rule depends on it. A rate is a setting of the host, never a journal write (rule 33).
 
 **E5. A frozen quote.** A host that opens a payment and confirms it later MAY
 freeze the rate in between. The quote is `{ movement, currency, rate,
-expiresAt }`, written when the payment is opened under the movement identity of
-rule 2. `rate` is anchor units per local unit of `currency`, as an `fx` value.
+manifestVersion, expiresAt }`, written when the payment is opened under the
+movement identity of rule 2, `manifestVersion` being the `version` of the
+manifest then in force. `rate` is anchor units per local unit of `currency`, as an `fx` value.
 The credits per anchor unit are those of the `anchor` in force when the quote
-is read, so the quote carries no `creditsPerUnit`; a change of `anchor` bumps
-`version` and a quote written before it is dropped, the current rates then
-applying. The money fact of the same movement is converted at the quoted rate,
+is read, so the quote carries no `creditsPerUnit`; a change of `anchor` or `fx` bumps
+`version` (rule 28), and a quote whose `manifestVersion` differs from the
+version in force is ignored by the engine, the current rates then applying. The money fact of the same movement is converted at the quoted rate,
 not at the rate in force at the confirmation, when the instant of the fact is
 **strictly before** `expiresAt`, read on the clock the host gives the engine
 (never the rail's timestamp); a fact at or after `expiresAt` is converted at
@@ -661,7 +665,10 @@ writes once (rule 2), at the same rate. The quote is a setting the host keeps
 beside the journal, not money: the journal records only the conversion that
 results (rule 33).
 
-The core does not store quotes. A host without a registry of quotes converts
+The core does not store quotes. The engine reads one through the option
+`quotes` of `{ stores, clock, rails, manifest }`, an object with one method,
+`get(movement)`, that the host's registry implements and that returns a quote
+or nothing. A host without a registry of quotes converts
 at the rate in force at the confirmation, and `ratesContractCases` skips
 BILL-RATES-QUOTE for it, as the store suite skips STORE-SWEEP for a store
 without the open-reservations index.
@@ -672,14 +679,15 @@ conversions into it, each priced by rule 26 from the one anchor. No second
 credit asset is created. Both entries mint lots of the same asset.
 
 **E7. Rounding at the conversion.** The credits a conversion gives are the
-`out` of rule 9, `floor(in x ratio x 10^(decimals(to) - decimals(from)))`, in
+`out` of rule 9, `floor(in × ratio × 10^(decimals(to) − decimals(from)))`, in
 minor units of the destination asset. The gap lost to the floor is borne by
 the buyer and is strictly less than one minor unit of the destination asset.
 It is never carried to a later payment and never minted as a separate lot.
 Rounding happens once, at the conversion, and the lot minted carries the
 rounded amount as its `original`. A `bonus` (rule 12) is rounded separately, on
 its own amount, by the same formula, and each lot carries its own gap. The
-rounding precedes the cap `capMinor`, which bounds the rounded amounts.
+cap `capMinor` is in minor units of the source asset (§Frontmatter) and bounds
+`in`, before the conversion: the rounding comes after it and never changes it.
 
 **E8. A rate never reprices a refund.** A refund (rules 6, 45) is computed on
 the lot as minted, not on the rate in force at the refund. Credits given are
@@ -1389,7 +1397,7 @@ against the host's real stores through `{ stores, clock, rails, manifest }`:
 | BILL-CAP | CAP1-CAP4 | BILL-CAP-REFUSE-CONC runs two simultaneous admissions with distinct keys, on independent connections to the same store and at one clock instant. With no prior usage, a shared refusing cap of 10 and two calls of 10 each, exactly one is admitted, the other is refused, and the total is 10. Run for two calls on the same acting account and for a platform cap with calls from different accounts. Both callers have sufficient funds. Replay the winning key through the other connection and verify the same admission and a total of 10. Further cases: the parser rejects a duplicate cap id, an unknown category in `applies`, a zero window and a window on an `action` cap; a total equal to the threshold is admitted and one unit above is refused; a reuse of an admitted key with another `request_hash` is refused as a conflict; a refused key replayed is evaluated again and admitted once usage allows; an `action` cap refusal writes nothing; the sliding window includes its lower boundary and steps back on the UTC calendar at a month end (clamped day); the same key simultaneously on two connections is counted once and both callers receive the one decision (analogue of STORE-CONC-SAME-KEY). STORE-CAP-COUNTER separately verifies concurrent additions and visibility after recording |
 | STORE-SWEEP | 53-56 | `storeContractCases`, the exported store suite a host runs in its CI over its real store when that store keeps the open-reservations index: STORE-SWEEP-1 the index lists the open reservations of every account and a global sweep closes exactly the old open ones (a settled hold is spared, a fresh one kept, a second sweep closes nothing, the per-account sweep still answers); STORE-SWEEP-2 a capture that landed without acknowledgement is never undone, and a close that stays uncertain leaves the hold open and unreported until a later sweep releases it. A store without the index does not run the suite: the engine answers `unsupported` to the global verbs and the per-account `sweep` keeps working |
 | TRANSFER | 58 | `transferContractCases`, the exported transfer suite a host runs in its CI: TRANSFER-1 an allocate and a reclaim move the value exactly once and a replay writes nothing, on the multi-account commit of amendment A-ATOMIC and on the two ordered commits alike; TRANSFER-2 a cut between the two writes never creates or loses credits: every cut point (before the source leg, between the two writes, before or after the atomic commit) answers `uncertain` and converges by replay to exactly one movement, every minor unit staying in a balance or in a recorded leg |
-| BILL-RATES | 26-28, E1-E8 (§Rates and anchor currency) | `ratesContractCases`, the suite a host runs in its CI, one case per clause: BILL-RATES-ANCHOR (E1), a changed `anchor` leaves every lot untouched, a hold opened before it captures for at most what it reserved, the next payment is priced anew; BILL-RATES-EXPIRY (E2), a new duration stamps later lots, an earlier lot and the includes of an open period keep their `expiresAt`; BILL-RATES-STATEMENT (E3), the expired remainder is one line per asset, from `max(remaining, 0)` of the expired lots, and stays in the journal; BILL-RATES-HOST-FX (E4), one sub-case per refusal: lower-case key normalised, key equal to the anchor, key used by nothing, absent or non-finite or non-positive rate, plus `fxRates` overriding `fx`; BILL-RATES-QUOTE (E5), a fact strictly before `expiresAt` converts at the quoted rate, at or after it at the current rate, a quote of another currency or movement is ignored, an incomplete then a complete fact converts once, a replay writes once (skipped by a host without a registry of quotes); BILL-RATES-TWO-CURRENCIES (E6), two entry currencies mint lots of one asset; BILL-RATES-ROUND (E7), the floor, a gap under one minor unit of the destination, the bonus rounded apart, the rounding before `capMinor`; BILL-RATES-REFUND (E8), a refund after a rate change (rule 45) takes back the credits given |
+| BILL-RATES | 26-28, E1-E8 (§Rates and anchor currency) | `ratesContractCases`, the suite a host runs in its CI, one case per clause: BILL-RATES-ANCHOR (E1), a changed `anchor` leaves every lot untouched, a hold opened before it captures for at most what it reserved, the next payment is priced anew; BILL-RATES-EXPIRY (E2), a new duration stamps later lots, an earlier lot and the includes of an open period keep their `expiresAt`; BILL-RATES-STATEMENT (E3), the expired remainder is one line per asset, the sum of `max(remaining − reserved, 0)` over the expired lots, and stays in the journal; a sub-case with a hold open on an expired lot (its reserved part is not counted) and the same lot after the hold is released (counted); BILL-RATES-HOST-FX (E4), one sub-case per refusal: lower-case key normalised, key equal to the anchor, key used by nothing, absent or non-finite or non-positive rate, plus `fxRates` overriding `fx`; BILL-RATES-QUOTE (E5), a fact strictly before `expiresAt` converts at the quoted rate, at or after it at the current rate, a quote of another currency, another movement or another `manifestVersion` is ignored, an incomplete then a complete fact converts once, a replay writes once (skipped by a host without a registry of quotes); BILL-RATES-TWO-CURRENCIES (E6), two entry currencies mint lots of one asset; BILL-RATES-ROUND (E7), the floor, a gap under one minor unit of the destination, the bonus rounded apart, `capMinor` applied to the source amount before the conversion and unchanged by the rounding; BILL-RATES-REFUND (E8), a refund after a rate change (rule 45) takes back the credits given |
 | BILL-OVERDRAFT | 34, O1-O12 (§Overdraft and the repay verb) | `overdraftContractCases`, the suite a host that declares an `overdraft` runs in its CI, in memory and on its real store on two connections. Fourteen cases, one per scenario: BILL-OVERDRAFT-HOLD-RECHARGE-RELEASE, a recharge that lands while a hold is open on the debt lot and the lot carries no debt compensates nothing: the bought lot is whole after the release, with its expiry and its payment link; BILL-OVERDRAFT-HOLD-SETTLE-BELOW, reserve 600 then settle 200: debt 200, position −200, capacity 800, no event beyond the capture and the release; BILL-OVERDRAFT-HOLD-RECHARGE-SETTLE, the capture after a recharge compensates in the same write: the bought lot keeps its part, the debt lot returns to 0; BILL-OVERDRAFT-REPAY-EXPIRY, a bought lot that expires after the debt was extinguished never resurrects the debt: position 0, never below; BILL-OVERDRAFT-LOWER-LIMIT, a limit lowered under the standing debt zeroes the capacity, the debt stands, the next entry pays it first; BILL-OVERDRAFT-BALANCE-MODE, the balance check subtracts the committed amount (600, not 1000); BILL-OVERDRAFT-ELIGIBILITY, a lot the spend cannot draw (wrong category or qualifier) does not inflate the capacity; BILL-OVERDRAFT-CONC, two connections spending at the exact limit: one passes, the other is refused; BILL-OVERDRAFT-REFUND, the reclaim takes the bought lot's remainder, the debt does not come back; BILL-OVERDRAFT-TRANSFER, an allocate never draws the debt lot: no lending to a child; BILL-OVERDRAFT-ENTRIES, an incoming transfer, a give-back and a top-up grant all compensate in the same write, the top-up after its erase step; BILL-OVERDRAFT-ASSET, a debt in one asset never widens the capacity of another; BILL-OVERDRAFT-ABSORB, limit 1000, debt 950, a 200 `absorb` charges 50 and returns 150 as shortfall: the limit is not crossed; BILL-OVERDRAFT-OVERRUN, an overrun is returned to the caller, never captured. The suite also names the four storage cases the overdraft leans on: STORE-MINT-ONCE, a second mint on a lot id is refused; STORE-MINT-ZERO, a mint of amount 0 is accepted; STORE-RESERVE-SHORT, a reserve on a short lot is accepted up to its capacity; STORE-REPAY-GUARD, a repay never crosses zero and never touches a whole lot |
 | SET | 1-5, 20, 41-52 | `settlementProviderContractCases`, run by every provider package in its CI against its own `SettlementProvider`, with a factory of signed requests in the rail's vocabulary. SET-1 wrong signature (rule 1); SET-2 an event about no money gives no fact; SET-3 same event twice (rule 2); SET-5 a refund before its payment (rule 49); SET-5-SUB a renewal failure or an end before the period (rule 48); SET-6 capabilities honest (rule 50); SET-7 an offer the rail does not serve refuses to start (rule 50; it tests the `subscriptions` flag, not the refund path of rule 51); SET-8 no secret leaks; SET-9 mode; SET-10 return URLs (rule 52); SET-11 catalog sync idempotent; SET-12 owner keys of a checkout (rules 20, 52); SET-13 incomplete then complete event (rule 43); SET-21 refund lifecycle (rules 45, 46); SET-22 disputes (rule 47). Ids 4 and 14-20 are not defined. SET-1, 2, 3, 6, 7, 8, 9 and 13 apply to every provider and cannot be declared unsupported; the others can, only while their capability is off. A case whose scenario is missing fails |
 | BILL-RAIL | 24, 49-51 + adapters | projection lists its degradations; offer id round-trips; replayed or reordered webhook (a refund or a dispute before its payment); missing env stops startup; capabilities against offers, including a rail with no refund path (BILL-RAIL-CAPS) |
