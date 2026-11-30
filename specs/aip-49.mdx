@@ -346,12 +346,13 @@ intersect.
 
 ### Ports
 
-`StoragePort` (load/commit journal + lots, atomic AND serialized per account,
-optionally across accounts through `commitAcross`, amendment A-ATOMIC, and the
-one unit of work per account, `withAccount`, amendment A-UNIT;
-`spendableBalance` accessor), `SettlementPort` (`charge` inbound / `pay`
-outbound, per asset), `RatePort` (universal rate oracle), `ClockPort`. All I/O is
-confined to these.
+`StoragePort` (load/commit journal + lots, the events one key wrote through
+the targeted lookup `loadEventsByKey`, amendment A-LOOKUP, atomic AND
+serialized per account, optionally across accounts through `commitAcross`,
+amendment A-ATOMIC, and the one unit of work per account, `withAccount`,
+amendment A-UNIT; `spendableBalance` accessor), `SettlementPort` (`charge`
+inbound / `pay` outbound, per asset), `RatePort` (universal rate oracle),
+`ClockPort`. All I/O is confined to these.
 
 #### Storage port contract
 
@@ -421,6 +422,35 @@ and no unit writes on a stale read. An engine that keeps an in-process queue
 around its calls holds an optimization, not the guarantee: the queue stops at
 the process boundary, the unit holds wherever the store lives.
 
+#### Targeted lookup by idempotency key
+
+> **Amendment A-LOOKUP — the events one key wrote, found by the key.** Stated
+> in `packages/wallet/src/ports/storage.port.ts` and pinned by the
+> `STORE-KEY-LOOKUP` contract case of the reference in-memory adapter in
+> `packages/wallet/src/__tests__/`.
+
+`loadEventsByKey(accountId, key)` answers every event of the account whose
+`correlationId` is that key, in occurrence order — the journal's own record
+for one idempotency key. An implementation MUST hold all of:
+
+1. **Exact.** The answer is exactly what a full read of the journal filtered
+   by `correlationId` would give, at any instant and whatever the journal's
+   size: a targeted read, bounded by a key, never by a window (AIP-74 rule
+   57 — a window may never bound a read of the journal; this lookup is its
+   exact opposite). A key that has written nothing answers empty.
+2. **Inside the unit.** Within a `withAccount` unit of the same account the
+   lookup joins the unit: the unit's staged writes are visible to it, like
+   every other read of the unit's account.
+3. **Indexed or filtered, the answer is the same.** A store answers from an
+   index on (account, `correlationId`) or an equivalent targeted path; a
+   store without one filters the journal — the same answer, at its own cost.
+
+This is the read a billing core's replay check leans on (AIP-74 rule 36, a
+key charges once): asking what THIS key already wrote must cost the key's
+own events, never a scan of the whole journal — on an account of thousands
+of movements the replay finds its charge wherever it is, whatever recovery
+points bound the fold.
+
 ## Reference implementation
 
 [`@agentproto/wallet`](https://github.com/agentproto/ts/tree/main/packages/wallet)
@@ -432,8 +462,9 @@ ineligibility of points),
 `convert` (decimals scaling, restriction accumulation, no-arbitrage cycle
 detection), `authorize` (intent gating, lineage-min), plus the `STORE-*`
 storage contract cases (floor-bounded guard, capacity-bounded reserve,
-mint-once, and the per-account unit of `STORE-CONC`, `STORE-CONC-COMMIT` and
-`STORE-CONC-VERSION` played on two connections over one shared store)
+mint-once, the targeted key lookup of `STORE-KEY-LOOKUP`, and the per-account
+unit of `STORE-CONC`, `STORE-CONC-COMMIT` and `STORE-CONC-VERSION` played on
+two connections over one shared store)
 against the reference in-memory adapter. Exposes `defineAsset` via
 the [AIP-56](/docs/aip-56) `createDoctype` scaffold.
 
