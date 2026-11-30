@@ -802,6 +802,141 @@ or when a named connector has no `SettlementProvider` in the registry
 variable). A host that started half-connected would serve traffic it
 cannot bill, so it does not start at all.
 
+### Storage (normative)
+
+> **Amendment: what the storage holds, and what it guarantees.** The rules
+> above bind the engine; §Connecting a host says where the journal lives
+> (the host's database, a schema dedicated to it, one SQL role,
+> migrations the host's own migrator plays) and nothing about the rest of
+> that schema. Nor did any text say which behaviours a store must keep
+> for the invariants (rules 36 to 39) to survive a second process: each
+> of them is also a store behaviour, and a store that loses a landed key
+> or lets two connections write one account at once undoes them
+> silently. This section is that missing half, and it is normative: the
+> data (clause 1), the guarantees (clauses 2 to 8), the schema
+> discipline (clause 9) and the backup (clause 10), with one reference
+> shape in annex C. Its numbered clauses are clauses of this section,
+> not rules; the rules stay 1 to 58. It binds the storage (the
+> `StoragePort` adapter behind the journal); every guarantee names the
+> contract case that pins it, by its `STORE-*` name in the
+> implementations' suites, and a case named as being added is on its way
+> into the store contract suite. A store that cannot run a case does not
+> keep the clause the case pins.
+
+1. **The data.** Everything the engine keeps beyond its process memory
+   lives in that one schema, in eight kinds of rows. Each names what
+   reads it:
+
+   | Rows | What they hold | Read by |
+   |---|---|---|
+   | the journal | every event, append-only, each with its deterministic id (rule 15) and the `cause` and `origin` it carries; the only record of money (rule 33) | the fold, every primitive |
+   | the lots | the projection of the journal (rule 57): `original`, `remaining`, `reserved`, `floor`, `expiresAt`, `status` | the bounded read of rule 57, the spend paths |
+   | the subscription state | the periods (rules 17, 18, 48), the movement-to-account link (rules 3, 43), the includes given per period (rule 16), the facts kept until their payment lands (rule 49) | the payment path, the replay |
+   | the cap counters | what the host's caps have spent, per scope and per window | the host's limits (a cap is a limit: clause 8 of §Connecting a host) |
+   | the open reservations | the reservations still open, of every account at once | the global sweep (rule 56, STORE-SWEEP-1) |
+   | the limits and their history | a limit the host sets on what an account may owe (an overdraft limit), and every change of it: the value, who, when (clause 8 of §Connecting a host) | the host's overdraft logic, its audit |
+   | the movements already applied | every money movement the storage has landed, by its `movement` identity (rule 2) | the replay: a notification the rail delivers twice writes once (rules 2, 3), a conflicting fact is returned with both versions (rule 43) |
+   | the schema versions | the migrations this database has had (clause 9) | the startup refusals of §Connecting a host |
+
+2. **One unit of work per account.** A read, a compute and a write for
+   one account run in one unit of work the store provides, serialized
+   against every other unit and every bare `commit` on that account,
+   across every connection and every process that share the store:
+   `withAccount`, amendment A-UNIT of AIP-49. The state rows of clause 1
+   (a period, the movement link, a kept fact) join the unit's
+   transaction, so a payment never lands without its period, and a cut
+   between the journal and the state is not a state a host can observe.
+   Pinned by STORE-CONC (two connections, one account; a unit that
+   throws writes nothing), STORE-CONC-COMMIT and STORE-CONC-VERSION (a
+   bare commit waits for the running unit; a moved version re-runs the
+   body, which lands exactly once), and by the two-process cases
+   STORE-CONC-CUT and STORE-CONC-TX (a cut between the journal and the
+   state repairs whole by replay).
+
+3. **A key writes once.** The store keeps the deterministic id of every
+   landed write, so the engine's idempotence (rule 36) survives a
+   restart and a second process: the same key twice, once per process,
+   is one charge and one replay, and the replay returns the first
+   result. Inside one process the engine holds this alone; between
+   processes it is the store that holds it. Pinned by
+   STORE-CONC-SAME-KEY (the same key twice, once per process: one
+   charge, one replay).
+
+4. **Never below the floor, and the floor is the bound.** A write that
+   would drive a lot below its floor is refused by the store itself,
+   whatever the caller, and writes nothing (AIP-49, the storage port
+   contract). The bound is the lot's floor, never zero: a lot drawn
+   below zero is legitimate state, not corruption, and a normal lot
+   (floor absent, bound 0) still cannot go short. Pinned by STORE-FLOOR
+   (drawn down to its floor and no further) and, under two processes,
+   by STORE-CONC-DEBITS (two simultaneous debits: both answer, the lot
+   is never drawn below its floor).
+
+5. **The origin of every movement is kept.** `cause` and `origin` (annex
+   A, A3 and A9) travel with the event and land in the journal; the
+   store drops no field of an event on the way and rewrites none. Rule 5
+   ("what became of this payment") is answered from the stored journal
+   alone, after a restart, from any process. Pinned by the trace case of
+   BILL-PAY (rule 5) played over the store, and by the reconciliation
+   oracle of AIP-49: the fold of the stored journal equals the stored
+   lots.
+
+6. **Expiry is computed at the read, never by a job.** A lot's expiry is
+   fixed at mint, from one source (§Frontmatter); whether the lot is
+   expired at an instant is computed by every read, from `expiresAt`
+   and the clock. The optional `expire` verb (annex A, A1) changes no
+   balance: with or without it the fold gives the same lots, so no
+   scheduled task is what makes an expiry true. A store whose balances
+   are correct only after an expiry job has run is not conformant, and a
+   missed job changes nothing. The sweep closes reservations (rule 56);
+   it does not expire lots. Pinned by the fold properties of AIP-49
+   (replay invariance, with and without `expire`) and by STORE-SWEEP-1
+   and STORE-SWEEP-2 for what the sweep does and does not undo.
+
+7. **A mint of amount 0 is valid.** Amounts are integers in minor units
+   (rule 36) and 0 is one of them: a store MUST NOT refuse a mint
+   because its amount is 0. A lot may be created empty (`original` 0,
+   `remaining` 0) and is bounded by its floor like any lot; nothing in
+   the clauses above treats it differently, and its id is taken once as
+   any mint's (STORE-MINT-ONCE). Pinned by STORE-MINT-ZERO, a case being
+   added to the store contract suite.
+
+8. **A lot's reserve is bounded by its capacity, not by its remaining.**
+   The capacity of a lot is the room below it down to its floor
+   (`remaining − floor`), and what the lot already has reserved counts
+   against that room (`remaining − reserved − floor`; AIP-49: position
+   and capacity are two numbers). What the store bounds is the
+   capacity, never the remaining alone: a lot drawn below zero may still
+   carry a reserve, up to its capacity, and a reserve that does not fit
+   is refused, never silently absorbed. A lot whose floor is null
+   carries no bound at all: the guard holds nothing for it, and a host
+   that mints such lots has no bound left but its own logic (AIP-49,
+   the storage port contract); the unit of clause 2 and the
+   one-operation transfer (rule 58) hold on it as on any lot. Pinned by
+   STORE-CAPACITY (the reserve is bounded by the capacity, the position
+   may be negative), STORE-CAPACITY-SHORT (a reserve on a short lot,
+   within the capacity) and STORE-FLOOR-NULL (a null floor disables the
+   guard), and by STORE-RESERVE-SHORT, a case being added to the store
+   contract suite: the constraints of annex C accept a reserve on a lot
+   drawn below zero, up to its capacity.
+
+9. **Every schema change is a versioned migration.** The shape of the
+   schema changes only through a migration: numbered, replayable, played
+   by the host's own migrator in the host's chain, as §Connecting a host
+   (clause 3) already requires of the connector's first schema. Pushing a
+   schema without a migration is forbidden for every later change as
+   for the first one: the shape must stay reproducible from the
+   migration history alone, so it can be reviewed, replayed and rolled
+   back. The versions row of clause 1 is that history.
+
+10. **A tested backup is required.** The journal is the only record of
+    money (rule 33): a host MUST keep a backup of the database and MUST
+    have restored from one, so a restore is a rehearsed path, not a
+    hope. How the backup runs, how often, and how far a restore may lag
+    behind are the host's; the requirement is that the restore has been
+    actually run against a backup of this schema, and is run again at
+    every change of it.
+
 ### Writing an overlay (informative)
 
 A host's own billing rules (its packs and bonuses, expiries, caps, overdraft
@@ -928,6 +1063,129 @@ Carried by a separate pull request against AIP-55 (this annex is the summary).
   credits" = 200 cents × 100 = 20 000 credit hundredths; 2 EUR at fx 1.18 give
   236 credits. Integers end to end either way.
 - **B3** `price.model` accepts `x-<vendor>:<name>`; unknown models are not sold.
+
+## Annex C: a reference relational schema for the storage
+
+The clauses of §Storage are the contract; this annex is one shape that
+meets them, so two stores can be compared and a new one written without
+inventing a layout. A store MAY differ from it (another naming, another
+relational engine, more tables) as long as it holds the clauses; what it
+MUST NOT lose is the three constraints of the `lot` table, which are
+clauses 4 and 8 as a database understands them. In SQL a CHECK
+constraint that meets a NULL holds vacuously, which is exactly the
+guard letting go of a lot whose `floor` is null: no bound on `remaining`,
+none on `reserved`.
+
+```sql
+-- the journal: append-only; nothing updates or deletes a row of it
+CREATE TABLE journal_entry (
+  account_id  text        NOT NULL,
+  seq         bigint      NOT NULL,   -- the account's order of the event
+  id          text        NOT NULL,   -- deterministic event id: the
+                                      -- idempotency key (rules 15, 36)
+  kind        text        NOT NULL,   -- mint, burn, reserve, capture, release,
+                                      -- convert_in, convert_out, transfer
+  asset       text        NOT NULL,
+  partition   text        NOT NULL,
+  lot_id      text        NOT NULL,   -- the lot the event acts on
+  amount      bigint      NOT NULL,   -- magnitude, minor units; the sign is
+                                      -- implied by the kind; 0 is valid (clause 7)
+  cause       text,                   -- the movement this entry serves (rule 5)
+  origin      text,                   -- annex A, A3; opaque to the primitive
+  at          timestamptz NOT NULL,
+  PRIMARY KEY (account_id, seq),
+  UNIQUE (account_id, id)             -- a key writes once (clause 3)
+);
+CREATE INDEX journal_entry_cause_idx ON journal_entry (cause);  -- the trace
+                                                              -- query (rule 5)
+
+-- the lots: the projection of the journal (rule 57)
+CREATE TABLE lot (
+  account_id  text        NOT NULL,
+  lot_id      text        NOT NULL,
+  asset       text        NOT NULL,
+  partition   text        NOT NULL,
+  original    bigint      NOT NULL,   -- a mint of 0 is valid (clause 7)
+  remaining   bigint      NOT NULL,
+  reserved    bigint      NOT NULL DEFAULT 0,
+  floor       bigint,                 -- absent = 0; NULL = no bound at all
+  expires_at  timestamptz,            -- NULL = the lot never expires; expiry is
+                                      -- computed at the read (clause 6)
+  status      text        NOT NULL,   -- active, exhausted, expired
+  PRIMARY KEY (account_id, lot_id),
+  CHECK (remaining <= original),      -- never filled above its mint
+  CHECK (remaining >= floor),         -- clause 4; vacuous when floor IS NULL
+  CHECK (reserved <= remaining - floor)  -- clause 8: the reserve is bounded by
+                                         -- the capacity, not by the remaining
+);
+
+-- the subscription state (clause 1)
+CREATE TABLE period (
+  account_id  text NOT NULL,
+  offer_id    text NOT NULL,
+  started_at  timestamptz NOT NULL,
+  ends_at     timestamptz,            -- NULL while the period is open
+  status      text NOT NULL,          -- active, past_due, closed
+  PRIMARY KEY (account_id, offer_id, started_at)
+);
+
+CREATE TABLE include_given (          -- the includes of a period, given once
+  account_id        text NOT NULL,    -- (rule 16)
+  offer_id          text NOT NULL,
+  period_started_at timestamptz NOT NULL,
+  feature           text NOT NULL,
+  PRIMARY KEY (account_id, offer_id, period_started_at, feature)
+);
+
+CREATE TABLE movement_applied (       -- every money movement the storage has
+  movement    text PRIMARY KEY,       -- landed (clause 1): the movement's
+  account_id  text NOT NULL,          -- identity (rule 2)
+  applied_at  timestamptz NOT NULL
+);
+
+CREATE TABLE kept_fact (              -- a fact held until its payment lands
+  movement  text NOT NULL,            -- (rule 49)
+  fact      text NOT NULL,            -- the fact, as its JSON
+  at        timestamptz NOT NULL,
+  PRIMARY KEY (movement, at)
+);
+
+-- the counters, the limits and the indexes (clause 1)
+CREATE TABLE cap_counter (
+  scope        text NOT NULL,         -- an account, a plan, the whole product
+  window_start timestamptz NOT NULL,
+  spent        bigint NOT NULL,
+  PRIMARY KEY (scope, window_start)
+);
+
+CREATE TABLE limit_change (           -- a limit and its history (clause 8 of
+  scope      text NOT NULL,           -- §Connecting a host)
+  asset      text NOT NULL,
+  value      bigint,                  -- NULL = no limit
+  changed_by text NOT NULL,           -- who
+  changed_at timestamptz NOT NULL,    -- when
+  PRIMARY KEY (scope, asset, changed_at)
+);
+
+CREATE TABLE open_reservation (       -- the index the global sweep reads
+  account_id text NOT NULL,           -- (rule 56)
+  hold_key   text NOT NULL,
+  opened_at  timestamptz NOT NULL,
+  PRIMARY KEY (account_id, hold_key)
+);
+CREATE INDEX open_reservation_opened_at_idx ON open_reservation (opened_at);
+
+CREATE TABLE schema_version (         -- the applied migrations (clause 9)
+  version    integer PRIMARY KEY,
+  name       text NOT NULL,
+  applied_at timestamptz NOT NULL
+);
+```
+
+Every field of an event lands as a column; the listing shows the ones the
+clauses and the constraints read, and a store that keeps more (a
+correlation id, an intent, a peg at grant) keeps it the same way: as
+data, written once, read by the fold.
 
 ## Resources
 
