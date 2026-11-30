@@ -838,7 +838,8 @@ cannot bill, so it does not start at all.
 > or lets two connections write one account at once undoes them
 > silently. This section is that missing half, and it is normative: the
 > data (clause 1), the guarantees (clauses 2 to 8), the schema
-> discipline (clause 9) and the backup (clause 10), with one reference
+> discipline (clause 9), the backup (clause 10) and the cap meter
+> (clause 11), with one reference
 > shape in annex C. Its numbered clauses are clauses of this section,
 > not rules; the rules stay 1 to 58. It binds the storage (the
 > `StoragePort` adapter behind the journal); every guarantee names the
@@ -965,14 +966,20 @@ cannot bill, so it does not start at all.
     (A-CAP) are the meter. The store keeps one row per action key: a
     second record of a key adds nothing, and concurrent additions of
     distinct keys are all kept, none lost to a last-writer-wins
-    overwrite. A recorded row is visible to every connection and process
+    overwrite. Usage recorded under an `alert` cap alone is also a `cap_usage` row,
+counted once by its key. A recorded row is visible to every connection and process
     that reads after the record returns. A row carries the admitted
     clock instant, the acting account, the category, the measures and a
     `request_hash` over the acting account, the category and the
-    measured amounts. A refusing-cap admission writes its decision and
+    measured amounts. The hash input is canonical: each measure is a
+    decimal string without exponent, leading plus sign or trailing
+    zeros (`1.50` is `1.5`, zero is `0`), the fields come in the fixed
+    order account, category, credits, provider cost, joined by a
+    newline, and the digest is SHA-256 in lowercase hex, so every
+    process computes the same value. A refusing-cap admission writes its decision and
     this row in one operation (CAP4). The decision replayed for an
-    admitted key is rebuilt from the row alone. Only admissions are
-    stored: a refused attempt leaves nothing, so replaying a refused key
+    admitted key is rebuilt from the row alone. Only admitted
+    or recorded actions are stored: a refused attempt leaves nothing, so replaying a refused key
     evaluates the caps again against the current usage. Pinned by
     STORE-CAP-COUNTER (concurrent additions of distinct keys all kept,
     one key counted once, a row visible to the next read from another
@@ -1117,7 +1124,9 @@ and the overdraft must not fund what the frozen credits cannot cover.
 prices the event under rules 29 to 32 and resolves the payer for the
 matched category. A category's `payer` MAY name any supported payer
 strategy. An absent value or `inherit` uses the manifest's
-`payer.strategy` (rules 19 and 20 still apply). The check mode is the
+`payer.strategy` (rules 19 and 20 still apply). A category `payer`
+naming an unknown strategy is not cross-validated by the schema or the
+parser; it fails at resolution, as an unresolved payer. The check mode is the
 first present of the category's `preflight`, `usage.defaults.preflight`
 and `payer.affordability`; otherwise `balance`. `none` is possible only
 through the category or the defaults, since `payer.affordability` admits
@@ -1187,9 +1196,12 @@ concurrent additions (STORE-CAP-COUNTER). An error delivering an alert
 does not change admission.
 
 **CAP4. Refuse.** The host MUST obtain a confirmed admission before
-starting work subject to a refusing cap. For every applicable refusing
-cap, checking and counting the admission MUST be one atomic store
-operation across processes. All checks pass and the action is counted
+starting work subject to a refusing cap. A refusing cap of scope
+`action` is evaluated first, before the atomic operation (CAP2); its
+refusal short-circuits the admission and writes nothing. For every
+applicable refusing cap of scope `account` or `platform`, checking and
+counting the admission MUST be one atomic store operation across
+processes. All checks pass and the action is counted
 once, or admission is refused and no usage is counted for that attempt.
 The decision and counted entry for an admitted key MUST land together;
 retry the same key to recover that decision, rebuilt from the stored
@@ -1203,7 +1215,11 @@ only secures funds. A standalone cap check followed by a separate
 record only observes a snapshot. Neither satisfies the admission
 requirement. If the measured cost is unknown at admission, any hard
 bound on actual usage requires a conservative upper bound in the cap's
-measure and enforcement of that bound during the call.
+measure and enforcement of that bound during the call. The `cap_usage`
+row keeps the measure admitted, the conservative bound included. In this
+draft no adjustment changes it after admission, and the meter counts
+the bound, not the actual usage; a later adjustment verb would be a
+further amendment.
 
 ### Writing an overlay (informative)
 
@@ -1246,7 +1262,7 @@ against the host's real stores through `{ stores, clock, rails, manifest }`:
 | BILL-PAYER | 19-20 | 4-level tree, no cascade, corrupted chain |
 | BILL-USE | 29-40, 53-56 | 1 USD of cost at margin 2 at 100 credits per USD = 20 000 minor; 1 EUR at fx 1.18 = 11 800 at margin 1; `at-cost` ignores `defaults.margin`; an unpriced event is refused; a replayed key writes once; a rule cannot raise an amount; a rule that throws refuses; a spend stops at the floor of a lot; a rule gets a frozen snapshot; a category under its declared `marginFloor` fails. HOLD-8 to HOLD-10 (the `holdsContractCases` suite): a lost acknowledgement of a hold is `uncertain`, never authorizes work, and `reconcile` finds the reservation that landed or answers `absent`; an uncertain settle is neither paid nor released and its replay has one effect; sweep does not undo a capture that landed. HOLD-11 to HOLD-14 complete the suite: a `settle` or `release` on a hold nothing wrote answers `absent` and writes nothing, while a real release answers `released`; `reconcile` answers `released` after a release or a settle of 0 and `confirmed` after a capture; a sweep whose close stays uncertain leaves the hold open and reports nothing, and a later sweep releases it; a denied hold names its reason (`invalid_amount`, `insufficient_funds`, and `key_conflict` when the host gives the suite a way to draw on another asset over the same journal) and writes nothing. The invariants (rules 36-39) ship as an exported contract suite that a host runs in its own CI at every bump of the implementation |
 | BILL-AFFORD | AF1-AF3, O1, O9 | category and default precedence, inherited and overridden payer, an unpriced event fails even in `none`, an invalid alternate amount fails, an open hold distinguishes `balance` from `spendable`, debt-lot commitments count in both modes, and the check makes no write |
-| BILL-CAP | CAP1-CAP4 | BILL-CAP-REFUSE-CONC runs two simultaneous admissions with distinct keys, on independent connections to the same store and at one clock instant. With no prior usage, a shared refusing cap of 10 and two calls of 10 each, exactly one is admitted, the other is refused, and the total is 10. Run for two calls on the same acting account and for a platform cap with calls from different accounts. Both callers have sufficient funds. Replay the winning key through the other connection and verify the same admission and a total of 10. STORE-CAP-COUNTER separately verifies concurrent additions and visibility after recording |
+| BILL-CAP | CAP1-CAP4 | BILL-CAP-REFUSE-CONC runs two simultaneous admissions with distinct keys, on independent connections to the same store and at one clock instant. With no prior usage, a shared refusing cap of 10 and two calls of 10 each, exactly one is admitted, the other is refused, and the total is 10. Run for two calls on the same acting account and for a platform cap with calls from different accounts. Both callers have sufficient funds. Replay the winning key through the other connection and verify the same admission and a total of 10. Further cases: the parser rejects a duplicate cap id, an unknown category in `applies`, a zero window and a window on an `action` cap; a total equal to the threshold is admitted and one unit above is refused; a reuse of an admitted key with another `request_hash` is refused as a conflict; a refused key replayed is evaluated again and admitted once usage allows; an `action` cap refusal writes nothing; the sliding window includes its lower boundary and steps back on the UTC calendar at a month end (clamped day); the same key simultaneously on two connections is counted once and both callers receive the one decision (analogue of STORE-CONC-SAME-KEY). STORE-CAP-COUNTER separately verifies concurrent additions and visibility after recording |
 | STORE-SWEEP | 53-56 | `storeContractCases`, the exported store suite a host runs in its CI over its real store when that store keeps the open-reservations index: STORE-SWEEP-1 the index lists the open reservations of every account and a global sweep closes exactly the old open ones (a settled hold is spared, a fresh one kept, a second sweep closes nothing, the per-account sweep still answers); STORE-SWEEP-2 a capture that landed without acknowledgement is never undone, and a close that stays uncertain leaves the hold open and unreported until a later sweep releases it. A store without the index does not run the suite: the engine answers `unsupported` to the global verbs and the per-account `sweep` keeps working |
 | TRANSFER | 58 | `transferContractCases`, the exported transfer suite a host runs in its CI: TRANSFER-1 an allocate and a reclaim move the value exactly once and a replay writes nothing, on the multi-account commit of amendment A-ATOMIC and on the two ordered commits alike; TRANSFER-2 a cut between the two writes never creates or loses credits: every cut point (before the source leg, between the two writes, before or after the atomic commit) answers `uncertain` and converges by replay to exactly one movement, every minor unit staying in a balance or in a recorded leg |
 | BILL-OVERDRAFT | 34, O1-O12 (§Overdraft and the repay verb) | `overdraftContractCases`, the suite a host that declares an `overdraft` runs in its CI, in memory and on its real store on two connections. Fourteen cases, one per scenario: BILL-OVERDRAFT-HOLD-RECHARGE-RELEASE, a recharge that lands while a hold is open on the debt lot and the lot carries no debt compensates nothing: the bought lot is whole after the release, with its expiry and its payment link; BILL-OVERDRAFT-HOLD-SETTLE-BELOW, reserve 600 then settle 200: debt 200, position −200, capacity 800, no event beyond the capture and the release; BILL-OVERDRAFT-HOLD-RECHARGE-SETTLE, the capture after a recharge compensates in the same write: the bought lot keeps its part, the debt lot returns to 0; BILL-OVERDRAFT-REPAY-EXPIRY, a bought lot that expires after the debt was extinguished never resurrects the debt: position 0, never below; BILL-OVERDRAFT-LOWER-LIMIT, a limit lowered under the standing debt zeroes the capacity, the debt stands, the next entry pays it first; BILL-OVERDRAFT-BALANCE-MODE, the balance check subtracts the committed amount (600, not 1000); BILL-OVERDRAFT-ELIGIBILITY, a lot the spend cannot draw (wrong category or qualifier) does not inflate the capacity; BILL-OVERDRAFT-CONC, two connections spending at the exact limit: one passes, the other is refused; BILL-OVERDRAFT-REFUND, the reclaim takes the bought lot's remainder, the debt does not come back; BILL-OVERDRAFT-TRANSFER, an allocate never draws the debt lot: no lending to a child; BILL-OVERDRAFT-ENTRIES, an incoming transfer, a give-back and a top-up grant all compensate in the same write, the top-up after its erase step; BILL-OVERDRAFT-ASSET, a debt in one asset never widens the capacity of another; BILL-OVERDRAFT-ABSORB, limit 1000, debt 950, a 200 `absorb` charges 50 and returns 150 as shortfall: the limit is not crossed; BILL-OVERDRAFT-OVERRUN, an overrun is returned to the caller, never captured. The suite also names the four storage cases the overdraft leans on: STORE-MINT-ONCE, a second mint on a lot id is refused; STORE-MINT-ZERO, a mint of amount 0 is accepted; STORE-RESERVE-SHORT, a reserve on a short lot is accepted up to its capacity; STORE-REPAY-GUARD, a repay never crosses zero and never touches a whole lot |
