@@ -177,6 +177,13 @@
         }
       }
     },
+    "overdraft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limits"],
+      "description": "The application tier of the overdraft limit (O8). An asset with no limit at any tier is prepaid (0); the word `unlimited` is the only way to write no bound.",
+      "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
+    },
     "conversions": {
       "type": "array",
       "items": { "$ref": "#/$defs/conversion" }
@@ -224,6 +231,17 @@
     }
   },
   "$defs": {
+    "overdraftLimits": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/assetRef" },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "integer", "minimum": 0 },
+          { "const": "unlimited" }
+        ]
+      },
+      "description": "Per asset: an amount in minor units (0 is prepaid) or the word `unlimited`. An absent asset is not unbounded: it falls back to the next tier, then to 0 (O8)."
+    },
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "preflightMode": { "enum": ["none", "balance", "spendable"] },
     "usageCap": {
@@ -513,6 +531,13 @@
         "discounts": {
           "enum": ["allow", "refuse"],
           "description": "Whether a payment may carry a discount (coupon, promotion code): amount plus discount then equals the price. Absent means refuse."
+        },
+        "overdraft": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["limits"],
+          "description": "The offer tier of the overdraft limit (O8), while the account holds an open period of this offer.",
+          "properties": { "limits": { "$ref": "#/$defs/overdraftLimits" } }
         },
         "includes": {
           "type": "array",
