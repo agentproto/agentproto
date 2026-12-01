@@ -94,6 +94,36 @@ jobs:
         # validator dependency this repo does not carry.
         run: node scripts/check-spec-json.mjs .
 
+  check-app-examples:
+    name: AIP-53 EXAMPLES.md validates against APP.schema.json
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the schema validator and YAML parser (not saved)
+        # Same model as check-mdx-compile: ad-hoc install, nothing lands
+        # in the tree. check-spec-json only parses APP.schema.json; this
+        # job compiles it.
+        run: npm install --no-save --no-package-lock ajv@8.20.0 yaml@2.9.1
+
+      - name: The check catches what it claims to catch
+        run: node scripts/self-test-app-examples.mjs
+
+      - name: Every EXAMPLES.md APP.md block validates against APP.schema.json
+        # EXAMPLES.md claims every example round-trips through the
+        # schema; nothing enforced the claim — a field renamed in the
+        # schema or in an example drifted silently. This also pins
+        # retro-compatibility: the examples without the newest fields
+        # must keep validating.
+        run: node scripts/check-app-examples.mjs .
+
   check-names:
     name: Canonical names (AIP-70)
     runs-on: ubuntu-latest

@@ -5,7 +5,7 @@ aip: 53
 status: Review
 type: Schema
 created: 2026-08-13
-updated: 2026-11-28
+updated: 2026-12-02
 author: Jeremy André <jeremy@agentik.net>
 requires: [1, 2, 14, 15, 34, 42, 73]
 resources: ./resources/aip-53/draft
@@ -196,7 +196,7 @@ interface AppDefinition {
   skill?:        AppSkillSurface
   artifacts?:    AppArtifactDecl[]
   dev?:          AppDevDefinition
-  data?:         AppDataDefinition                   // default data-dir hint for the app_data_* plane
+  data?:         AppDataDefinition                   // what the app's durable data looks like (see "The app data plane")
   category?:     string                               // coarse grouping surfaced in catalogs/trees
   access?:       AppAccess                             // who may open the app from another device, see "Remote access"
   setup?:        AppSetupStep[]                       // post-install configuration pipeline — see "Setup steps"
@@ -216,15 +216,25 @@ interface AgentEntry {
 }
 
 /**
- * Where the app's durable data lives (the `app_data_*` plane — see
- * [The app data plane](#the-app-data-plane-app_data_)). `dir` is a path
- * RELATIVE to the app dir — `"data"` means `<appDir>/data`, which is also
- * what a host uses when the hint is absent. It is a hint: an explicit
- * `dataDir` passed at install time overrides it, and the resolved absolute
- * path is persisted on the installed-app record.
+ * What the app declares about its durable data (the `app_data_*` plane —
+ * see [The app data plane](#the-app-data-plane-app_data_)). None of it
+ * places data: the data dir resolves by the host's data plan (see
+ * [The data plan](#the-data-plan-resolution-order)). `dir` names the
+ * app's LEGACY data location inside its code dir — where a
+ * pre-amendment install put its data, typically `data` — and is the
+ * source a relocation copies from. The other fields describe the data:
+ * `dictionary` (DATA.md in the code dir, default `.agentproto/DATA.md`),
+ * `config` (the example file tracked in the code dir and the real file
+ * that lives in the data dir), `seed` (a code-dir folder copied into the
+ * data dir at first initialization), and `enforce` (how strictly writes
+ * are checked against the dictionary, `warn` by default).
  */
 interface AppDataDefinition {
-  dir?: string
+  dir?:        string                          // legacy location in the code dir, relative to the app dir
+  dictionary?: string                          // DATA.md path in the code dir, default ".agentproto/DATA.md"
+  config?:     { example: string; file: string } // example tracked in the code dir, real file in the data dir
+  seed?:       string                          // code-dir folder copied at first initialization
+  enforce?:    "warn" | "strict"               // dictionary enforcement, default "warn"
 }
 
 /**
@@ -324,11 +334,15 @@ free-text prompt only ever lives in an `AGENT.md` body.
 and nothing else is still a conforming app, as is a UI-only app with an
 empty `agents` array.
 
-`data`, when set, is the default data-dir hint for the `app_data_*`
-plane (see [The app data plane](#the-app-data-plane-app_data_)) — a
-string path relative to the app dir; it MUST be non-empty when present.
-`category` is a freeform, non-empty-when-present coarse grouping label
-(e.g. `"book"`) surfaced in host catalogs and trees; hosts MUST NOT
+`data`, when set, declares what the app's durable data looks like for
+the `app_data_*` plane (see [The app data
+plane](#the-app-data-plane-app_data_)): `dir` names the app's legacy
+data location inside its code dir and MUST be non-empty when present;
+`dictionary`, `config`, `seed` and `enforce` are OPTIONAL with the
+defaults the data-plane section gives. No field of `data` places data:
+where the data dir lives is the host's data plan, never the bundle's
+choice. `category` is a freeform, non-empty-when-present coarse grouping
+label (e.g. `"book"`) surfaced in host catalogs and trees; hosts MUST NOT
 validate it against a fixed enum, so new categories can appear without a
 schema release. Both are carried verbatim into `APP.md` frontmatter by
 `emit` and back by `loadAppHandle`.
@@ -541,7 +555,8 @@ artifact: { path: .agentproto/artifact/index.html, title: "…", description: "�
 skill: { path: .agentproto/skill, title: "…", description: "…" }
 artifacts: [{ type: "…", description: "…" }]
 dev: { launch: [{ name: "…", runtimeExecutable: "…", runtimeArgs: [...], port: 4173, url: "…" }] }
-data: { dir: "data" }              # only when `data` is set — app_data_* hint, relative to <dir>
+data: { dir: "data" }              # only when `data` is set — dir is the LEGACY location under <dir>; optional
+                                   #   dictionary / config { example, file } / seed / enforce keys, see "The data block"
 category: "book"                   # only when `category` is set — freeform catalog grouping
 setup: [ … ]                       # only when `setup` is set — see "Setup steps"
 services: [ … ]                    # only when `services` is set, see "Services"
@@ -2169,42 +2184,257 @@ An installed app owns a **durable, app-scoped data directory** — the
 plane its UI and agents persist state through (`app_data_read`,
 `app_data_write`, `app_data_list`), distinct from the app's *source*
 tree, which is whatever `install`/`unpack` wrote and is never
-agent-writable by this contract. This section is normative. It codifies
-shipped behaviour: `packages/runtime/src/app-data.ts` (its header
-comment states the resolution rule verbatim, and
-`resolveAppDataPath`/`locateAppDataPath`/`atomicWrite` implement it),
-wired as MCP tools by `registerAppDataTools` in the same file.
+agent-writable by this contract. This section is normative.
+
+**The 2026-12-01 data-plan amendment.** Before it, an app's data landed
+where the bundle hinted — `data: { dir }`, defaulting to a `data/`
+folder inside the app's own code dir — which in practice meant inside a
+git working tree or a scratch checkout, where reinstalls, worktree
+cleanup and garbage collection all treat untracked files as
+disposable. The amendment moves the placement decision from the bundle
+to the host. A host resolves every installed app's data dir from its
+own configuration (the data plan below), refuses locations that cannot
+be durable ([Forbidden locations](#forbidden-locations)), recognizes
+the root it was given through markers it never creates itself ([Root
+and app markers](#root-and-app-markers)), and refuses to serve an app
+whose data root is not the one it knows (the [availability
+guard](#the-availability-guard)). A bundle keeps only descriptive
+fields: the [`data` block](#the-data-block-and-the-data-dictionary-datamd)
+and the DATA.md dictionary. Installs recorded before the amendment keep
+their recorded data dir and keep working, reported as pending
+relocation, until the [relocation](#relocation-relocate) command moves
+them.
+
+### The data plan (resolution order)
+
+The data dir of an installed app resolves by precedence, strongest
+first:
+
+1. **An explicit argument at install time** — `app_install { dataDir }`,
+   `agentproto app install --data-dir`: a per-install override.
+2. **The app's entry in the host configuration** — the daemon
+   configuration carries `apps.dataDirs.<appId>`, one path per app.
+3. **The path already recorded on the installed-app record** — a
+   reinstall without an explicit argument keeps the app's data where it
+   was.
+4. **The global data root** — the configuration's `apps.dataRoot`, else
+   the environment variable `AGENTPROTO_APP_DATA_ROOT`, else
+   `<daemon dir>/app-data`. The app's own directory is
+   `<root>/<encoded id>`.
+
+The `<encoded id>` is the app id with every byte outside
+`[A-Za-z0-9._-]` percent-encoded — `@acme/trip-planner` becomes
+`%40acme%2Ftrip-planner` — the same spelling a host uses for the app's
+state dir, so two hosts lay out the same root the same way. The
+resolved absolute path is persisted on the installed-app record, and it
+is that recorded path — not any hint from the bundle — that the
+`app_data_*` plane resolves against (see [Addressing](#addressing)).
+
+**Levels 1 to 3 name the app's directory itself.** Only level 4
+derives the app's dir from a root as `<root>/<encoded id>`: an
+explicit `dataDir`, an `apps.dataDirs.<appId>` entry and a recorded
+path are the app's own directory, laid out by whoever chose them.
+Every resolved data dir still has a root: the nearest ancestor that
+carries the root marker ([Root and app
+markers](#root-and-app-markers)), the data dir itself included. The
+operator marks it by running `init-root` on the data dir or on any
+parent of it — a shared folder, a whole volume — and level 4 is
+simply the common case where the marker sits on the configured root
+with the app one level below. A resolved dir with no marker-bearing
+ancestor is on an unknown root: the [availability
+guard](#the-availability-guard) refuses it with
+`APP_DATA_UNAVAILABLE` and creates nothing, exactly as it does for
+an absent volume.
+
+**The app's state dir follows the same mechanism.** The state ledger of
+the carve-out below lives under a state root resolved identically: the
+configuration's `apps.stateRoot`, else `<daemon dir>/app-state`, the
+app's directory being `<stateRoot>/<encoded id>`. Data and state are
+two roots and MAY be configured apart, so an operator can keep volatile
+state next to the daemon while data goes to a durable volume — or put
+both on it.
+
+**`data.dir` no longer places data.** It names the app's legacy data
+location inside its code dir — where a pre-amendment install put its
+data, typically `data` (i.e. `<appDir>/data`). It is the source the
+relocation command copies from, and nothing else: a host MUST NOT
+resolve a fresh install's data dir from it.
+
+**A configuration change never moves anything by itself.** When the
+configuration (level 2 or level 4) names a location other than the path
+recorded on the installed-app record, the host MUST NOT move data and
+MUST NOT switch the record: it reports the app as pending relocation
+and refuses to run it until the relocation command runs (see
+[Relocation](#relocation-relocate)).
+
+### Forbidden locations
+
+A resolved data dir is refused, whatever level of the plan produced it,
+when — after symbolic links are resolved — it is:
+
+- **inside the app's code dir**: the installed app directory or anything
+  below it. A reinstall or an `unpack` replaces that tree; data must
+  survive it.
+- **inside a git working tree**: a `.git`, file or directory, exists at
+  an ancestor. Worktree cleanup, checkouts and garbage collection treat
+  untracked files as disposable, and data is never tracked.
+- **inside a temporary directory**: `/tmp`, `/private/tmp`,
+  `/var/folders`, or the host platform's `os.tmpdir()` equivalent — the
+  OS purges those.
+
+The same control applies to the global data root, the state root, and
+any state dir. It runs when the host loads its configuration — every
+configured root and every `apps.dataDirs` entry is re-checked there —
+and when an install or a relocation resolves a data dir, and a refusal
+names the rule it violated. It does not re-run at every start: a
+location that becomes forbidden after the install (a `.git` appears at
+an ancestor) is caught at the next config load or install-time
+resolution, never silently in between — only the [availability
+guard](#the-availability-guard) runs per start. A recorded data dir
+that predates the control (a pre-amendment install under the code dir)
+is not silently broken either: the host reports it as an issue and
+keeps serving it until a relocation moves it out.
+
+### Root and app markers
+
+A data root is recognized, never assumed. Two marker files and one
+record field carry the identity:
+
+- **`.agentproto-data-root.json` at the root** — an object holding
+  `id` (a random identifier) and `createdAt` (a date). It is created
+  only by an explicit operator command,
+  `agentproto app data init-root <path>`; a daemon MUST NOT create it
+  by itself — not at install, not at boot, not on write. A root without
+  its marker is not a data root yet.
+- **`.agentproto-app-data.json` in each app's directory** — an object
+  holding `appId`, `rootId` (the identifier of the root) and
+  `createdAt`, written by the host at the app's first initialization,
+  once the root is available.
+- **The installed-app record** — which lives on the host's own disk,
+  never on the data root — carries whether the app was ever initialized,
+  and the id of the root it was initialized under. This is what tells
+  "never initialized" apart from "data gone" while the volume is
+  absent: the record survives, the volume may not.
+
+A fresh host therefore initializes its root once before any app can
+be — `init-root` on whatever the plan resolves to, the default
+`<daemon dir>/app-data` included, is a setup step. A host that finds
+no marker where its plan points reports it in its diagnostics naming
+the `init-root` command, instead of failing obscurely on the first
+install. The markers are recognition, not security: any process with
+write access to the volume can forge or overwrite one. What they buy
+is that accidental and silent mix-ups — a volume mounted empty
+after a rename, a backup restored onto the wrong root, an app dir
+copied by hand into another root — surface as refusals instead of
+being served as if nothing happened.
+
+### The availability guard
+
+Before any write, any start (a session spawn, a service start) — and
+equally before any read of the data plane or of the state ledger — the
+host reads the root marker and compares its `id` with the recorded one.
+For an app the record says was never initialized there is no recorded
+id yet: the guard checks only that the root is initialized — a marker
+exists and parses, whatever its `id`, since the app has no prior root —
+and the id it reads there is recorded as part of the app's first
+initialization; the comparison applies from then on.
+
+The guard binds every installed app, data-declaring or not: every app
+carries at least a state dir under the state root, and an operator who
+points a root at a removable volume has chosen to see the refusal
+rather than a silent empty recreation — the app is listed as
+unavailable, which is the honest report of a missing dependency. An
+app that wants no such dependency keeps the default roots on the
+host's own disk.
+
+- **Root marker absent, or its `id` different from the recorded one.**
+  The root is unavailable. The app is refused with the error code
+  `APP_DATA_UNAVAILABLE`, and nothing is created: no directory, no
+  marker, no parent folders. A mounted-but-wrong folder (an
+  OS-provided `/Volumes/<name>` recreated empty after a rename, a
+  placeholder) is exactly this case, which is why the marker is
+  compared, not merely opened.
+- **Root marker present, but the app's directory or its marker is
+  missing for an app the record says was initialized.** The app is
+  refused with `APP_DATA_MISSING`. A data dir is not silently rebuilt:
+  an initialized app whose data vanished is an incident to report, not
+  an empty folder to recreate.
+- **The app's directory present but its marker wrong.** The app marker
+  cannot be parsed, or names a different `appId` (another app's data,
+  a dir copied by hand), or a different `rootId` than the root it sits
+  on (a backup restored onto another root). The directory is suspect
+  and the app is refused with `APP_DATA_CONFLICT`: nothing is
+  overwritten, adopted or repaired. This is the anomaly branch the
+  markers exist for — it turns a silent mix-up into a refusal; it is
+  not a security boundary against a hostile writer with the same
+  access as the host.
+
+An app's directory is created — root marker checked, app marker
+written — only when the root is available AND the record says the app
+was never initialized. A first initialization that finds the directory
+already present reconciles instead of overwriting: a missing or empty
+directory is initialized normally; a directory whose marker names
+this app AND this root is **adopted** — the data survived an uninstall
+or a lost record, and the fresh record simply re-marks the app as
+initialized under that root; anything else (a foreign or unreadable
+marker, a non-empty directory without one) is refused with
+`APP_DATA_CONFLICT` and left untouched. A host never initializes over
+existing data. The marker scheme governs data dirs the plan owns —
+every dir outside the app's code dir. A recorded dir still under the
+code dir (a pre-amendment install, pending relocation) never had a
+root and gets none: it is served as-is under its reported issue, and
+it is the relocation that moves it out which initializes it — the
+copy at the target is verified, the app marker written there, the
+record marked initialized under the target's root. The guard covers
+reads as well as writes, data
+and state alike: while the root is unavailable, the host lists the app
+as unavailable and reads and creates nothing on the root. The
+atomic-write guarantee below creates parent directories lazily, but
+only on the far side of this guard.
+
+| `error.code` | When |
+|---|---|
+| `APP_DATA_UNAVAILABLE` | The data root's marker is absent, or names a different root `id` than the one recorded. Nothing is created. |
+| `APP_DATA_MISSING` | The root is available, but an initialized app's directory or app marker is missing. Nothing is recreated. |
+| `APP_DATA_CONFLICT` | The app's data dir exists but its marker names a different app or root, or cannot be read — or a first initialization finds a non-empty dir without a matching marker. Nothing is overwritten or adopted. |
 
 ### Addressing
 
 Every data-plane tool addresses files with an **app-relative path** —
 never an absolute one. How a relative path `p` resolves is the contract
-app UIs and agents rely on, and a second host MUST reproduce all four
-rules (this is `app-data.ts`'s `locateAppDataPath`, `:79-113`):
+app UIs and agents rely on, and a second host MUST reproduce the rules
+(this is `app-data.ts`'s `locateAppDataPath`, `:79-113`, amended as
+noted):
 
 1. **Primary root is the app's persisted `dataDir`.** The installed-app
-   record carries `dataDir`, defaulted to `<dir>/data` for records that
-   predate the field. A custom root is set explicitly at install time
-   (`app_install { dataDir }`, `agentproto app install --data-dir`) or
-   hinted by `APP.md`'s `data: { dir }` (relative to the app dir). The
-   resolved absolute path is persisted on the installed-app record.
+   record carries `dataDir`, resolved by the data plan above and
+   persisted as an absolute path. Records that predate the plan carry
+   whatever an earlier host recorded there, defaulted to `<dir>/data`.
 2. **Legacy `data/` spelling collapses under the default layout.** When
-   `dataDir` IS `<dir>/data` (the default layout), a leading `data/`
-   segment is redundant and dropped for reads and writes alike:
-   `data/trips/x.json` and `trips/x.json` name the same file. A custom
+   `dataDir` IS `<dir>/data` (the pre-amendment default layout — no
+   fresh install lands there any more, but recorded ones do), a leading
+   `data/` segment is redundant and dropped for reads and writes alike:
+   `data/trips/x.json` and `trips/x.json` name the same file. Any other
    `dataDir` is a fresh, intentional layout — **no collapse**. The
    traversal guard still runs on the collapsed result, so
    `data/../../x` is rejected exactly as `../x` would be.
-3. **Legacy root fallback.** If `p` — or its top-level folder — does not
-   exist under `dataDir` but does under the app's source `dir`, it
-   resolves under `dir`: reads find files written by pre-`dataDir`
-   installs, writes update them in place (or land next to their
-   siblings). Move the folder into `dataDir` and the fallback stops
-   applying. Brand-new paths always land under `dataDir`.
-4. **Listing merges both roots.** When the same directory also exists
-   under the source dir, `app_data_list` merges the two views, with
-   data-dir entries winning on name clashes; listing `.` yields the
-   data dir only (or the source dir while no data dir exists yet).
+3. **Legacy root fallback — only while data still lives under the
+   code.** While the recorded `dataDir` sits under the app's source
+   `dir` (a pre-amendment install, not yet relocated): if `p` — or its
+   top-level folder — does not exist under `dataDir` but does under
+   `dir`, it resolves under `dir`; reads find files written by
+   pre-`dataDir` installs, writes update them in place (or land next to
+   their siblings). **The fallback is cut for every app whose recorded
+   data dir lies outside its code dir** (a fresh install under the data
+   plan, or a completed relocation): no `app_data_*` read or write
+   resolves under the code dir any more, and neither does a run, a
+   service or a session the app spawns.
+4. **Listing merges both roots — same condition.** While the fallback
+   applies (rule 3) and the same directory exists under the source dir,
+   `app_data_list` merges the two views, with data-dir entries winning
+   on name clashes; listing `.` yields the data dir only (or the source
+   dir while no data dir exists yet). Once the fallback is cut, the
+   listing shows the data dir alone.
 
 A conforming host MUST surface which root a path resolved under in its
 diagnostics (`legacy: true` vs the data root), so an author can tell a
@@ -2233,6 +2463,16 @@ planted inside the data dir cannot point the plane outside it
 defeated by a single symlink. Both checks run on every tool call —
 read, write, and list alike — there is no once-per-session grant.
 
+Two names are reserved from the plane: `.agentproto-data-root.json`
+and `.agentproto-app-data.json`. No `app_data_read` and no
+`app_data_write`, agent or UI alike, may resolve onto either marker:
+they carry the identity the [availability
+guard](#the-availability-guard) trusts, and the writers the plane
+allowlists must not be able to rewrite the facts that decide whether
+the plane is served at all. A call whose resolved target is one of the
+two is rejected like a traversal attempt; `app_data_list` may still
+show them, so an operator can see that a root is marked.
+
 The reference implementation rejects the offending call with the
 original relative path named in the error; a bare "invalid path" is not
 sufficient diagnostic detail (mirroring the loader rule above).
@@ -2246,7 +2486,9 @@ it over the target. A reader therefore observes either the previous
 contents or the complete new contents — never a partial write, even
 under concurrent readers. There is no non-atomic write path to the data
 plane. A missing data directory is created lazily by the write path, not
-an error.
+an error — but only on the far side of the [availability
+guard](#the-availability-guard): the write path never creates anything
+on an unavailable or unknown root.
 
 `.json` paths are a convention, not a separate store: reads of paths
 ending in `.json` return the parsed value (falling back to raw text when
@@ -2256,9 +2498,14 @@ other path carries raw string content verbatim.
 ### The state ledger (carve-out)
 
 The reference implementation ships three additional tools rooted in the
-same data dir — `app_state_append`, `app_state_get`, `app_state_list` —
-implementing an append-only, ULID-ordered event ledger folded to
-snapshots (`app-state.ts`). One access rule is normative here:
+app's **state dir** — `app_state_append`, `app_state_get`,
+`app_state_list` — implementing an append-only, ULID-ordered event
+ledger folded to snapshots (`app-state.ts`). The state dir resolves by
+the same data-plan mechanism as the data dir (the configuration's
+`apps.stateRoot`, else `<daemon dir>/app-state`, the app's directory
+being `<stateRoot>/<encoded id>`; see [The data
+plan](#the-data-plan-resolution-order)), and the availability guard
+covers it the same way. One access rule is normative here:
 **`app_state_append` MUST NOT be granted to spawned agent sessions and
 MUST NOT be added to a UI's `ui.tools[]` allowlist by default** — a UI
 that needs to append (e.g. recording a human approval) must explicitly
@@ -2272,6 +2519,195 @@ a conforming host MAY ship its own migration story or none.
 A future `app_data_query` tool over a `store.sqlite` inside the data dir
 is reserved, not specified — one reason the data dir is separable from
 the source tree.
+
+### The `data` block and the data dictionary (DATA.md)
+
+`data` is OPTIONAL, and every field of it is OPTIONAL. It declares what
+the app's durable data looks like; it never places it (see [The data
+plan](#the-data-plan-resolution-order)).
+
+| Field | Meaning |
+|---|---|
+| `dir` | The app's **legacy** data location inside its code dir, relative to the app dir — typically `data`. It names where a pre-amendment install put its data and is the source a relocation copies from. Non-empty when present. |
+| `dictionary` | The path of the data dictionary (DATA.md) in the code dir, relative to the app dir. Default `.agentproto/DATA.md`. Keeping it in the code dir keeps it versioned with the app; the data dir itself is not tracked by anything. |
+| `config` | An object `{ example, file }`: `example` is the config example followed in the code dir (relative to the app dir); `file` is the real config file, an app-relative path resolved in the data dir. The example is what ships; the file is what the app reads at run time. |
+| `seed` | A folder in the code dir (relative to the app dir) whose content is copied into the data dir at first initialization — a starting corpus the app could not regenerate. |
+| `enforce` | How strictly writes are checked against the dictionary: `warn` (default) logs a write to an undeclared top-level entry; `strict` refuses it. Chosen per app. |
+
+`seed` and `config` are **host actions at first initialization** — the
+same moment the app marker is written. The seed folder is copied into
+the data dir; the copy MAY be replayed (after a purge or an explicit
+reinitialization) and never overwrites an existing path. When `config`
+is declared and `config.file` is missing, the host copies
+`config.example` to it and reports the app as running on the example
+until the operator — or the app — edits the real file; provisioning is
+a report, never a refusal to start. These copies are not writes
+through the plane: `enforce: strict` never refuses them. The app's own
+run-time writes are ordinary `app_data_write` calls, and an app that
+rewrites its config at run time SHOULD declare `config.file` in its
+dictionary — `enforce` governs those like any other write.
+
+The dictionary itself is a markdown file whose frontmatter carries one
+key, `entries`: one line per **top-level entry** of the data plane,
+each with `path` and `durability`:
+
+```yaml
+---
+entries:
+  - { path: dossiers/, durability: durable }
+  - { path: cache/,     durability: cache }
+  - { path: keys/,      durability: secret }
+---
+```
+
+`durability` is one of `durable` (keep it, back it up), `cache`
+(regenerable, a host MAY drop the declared entry's directory itself,
+as a whole — never a subset of it: a half-dropped cache is worse than
+none) and `secret` (never returned to an agent by `app_data_read`: a
+read of a path under a `secret` entry is refused to an agent session
+with a named refusal — reference code `APP_DATA_SECRET` — naming the
+entry; `app_data_list` keeps listing it, since the entry's name ships
+in DATA.md anyway, and the app's own UI MAY read it: a `secret` is
+typically the app's own credential, and the UI is the app acting for
+the user).
+
+Matching is by **top-level segment**. A trailing slash on an entry
+is notation, not data — `dossiers/` and `dossiers` are the same entry.
+A concrete path matches the entry it lands in: strip the trailing
+slash, and the entry matches when it equals the path itself (a
+top-level file, e.g. `store.json`) or the path's first segment (a
+folder, e.g. `dossiers/x.json` matches `dossiers/`). A path that
+matches no entry is undeclared: `warn` logs it, `strict` refuses it.
+The rest of the file — who writes what, the
+shape of the values — is free prose, uncontrolled: it is documentation
+for the app's authors and operators, and a host validates nothing
+beyond the `entries` header.
+
+An `APP.md` that predates this amendment — no `data` block, a bare
+`data: { dir }`, or a `dir` alone — remains conforming and validates
+unchanged; a host reads its dictionary, when it needs one, at the
+default path.
+
+### Relocation (`relocate`)
+
+`agentproto app data relocate <appId> [--to <path>]` (and its twin
+tool) moves an installed app's data dir from its recorded location to a
+new one. A relocation is a **copy, never a move**: the source stays
+readable and intact until the operator purges it, so a failed
+relocation loses nothing. Without `--to`, the target is the location
+the configuration names for the app — the `apps.dataDirs.<appId>`
+entry when one is set, else `<root>/<encoded id>` under the global
+data root, exactly the "pending relocation" target; `--to <path>`
+names the app's new data directory itself. One invocation covers the
+pair: the data dir always, and the state dir as well whenever its
+recorded path differs from what the plan now resolves (when it
+already matches, the state side is a no-op). The record switches
+once, for both — a half-relocated pair is not conforming.
+
+A conforming host MUST run a relocation in this order:
+
+1. **Refuse busy apps.** A relocation is refused while the app has a
+   running service, a live run, or an agent session in flight — copying
+   a file that is being written gives a manifest that lies, and a
+   SQLite database copied live is a corrupted one.
+2. **Lock per app.** The host takes a per-app lock for the whole
+   operation: a second relocation on the same app — or a second daemon
+   — is refused, not merged.
+3. **Manifest the source.** Walk the source and record every file: its
+   path, its size and its SHA-256.
+4. **Copy.** Regular files byte for byte; symbolic links copied as
+   links, and a link that resolves outside the source dir is blocking —
+   the relocation is refused naming the link, because a copy that
+   silently dereferenced it would either duplicate data or point the
+   target outside itself. SQLite databases are copied with the app
+   stopped, together with their `-wal` and `-shm` sidecar files.
+5. **Verify.** Re-make the target's manifest and compare it with the
+   source's: any difference fails the relocation and the target is
+   discarded. Then re-make the source's manifest: if it changed during
+   the copy, the source was written to after all — the relocation
+   fails, the target is discarded, nothing switched.
+6. **Switch atomically.** The installed-app record is updated in one
+   atomic write to the new data dir, the old path kept on the record as
+   `previousDataDir`.
+7. **Retire the source, do not delete it.** The source is renamed
+   `<source>.migrated-<date>` and left intact. Deleting it is a
+   separate command (`purge`), never part of a relocation.
+
+The retirement rename leaves the retired source where it was — and
+when the source lived under the app's code dir (the flagship
+pre-amendment case), the renamed directory is still in the danger
+zone: the next reinstall or worktree cleanup destroys it. That is
+accepted on purpose — the verified copy at the target is the data
+now, the retired source a decommissioned backup — but the loss must
+stay visible: a conforming host keeps reporting the retired source
+until it is purged or moved out by hand, never silently forgetting
+it.
+
+**Rollback.** `--rollback` switches the record back to
+`previousDataDir` — but only if the new data dir has received no write
+since the switch, compared against the manifest taken at step 6. If it
+has, `--rollback` is refused and names the files added or changed;
+`--rollback --discard-new` abandons them knowingly. The refusals
+preserve the invariant that no rollback ever silently discards data
+written after the switch.
+
+**Purge.** `agentproto app data purge <path>` deletes a retired data
+directory: a renamed `<source>.migrated-<date>`, or the data dir an
+uninstall left behind. It refuses the active data dir of an installed
+app and a busy app, and it requires an explicit operator
+confirmation — the reference implementation additionally refuses while
+a configured backup of the data root is stale. Purge is the only verb
+in this plane that deletes data; nothing else ever does.
+
+**Recovery.** `APP_DATA_UNAVAILABLE` ends by itself: the volume comes
+back (or the operator initializes a new root and relocates), and the
+app runs again with no repair. `APP_DATA_MISSING` is an incident, not
+a state to auto-repair. The operator restores the data — remount the
+right volume, restore a backup into the app dir, markers included —
+or writes the loss off explicitly, with `agentproto app data reinit
+<appId>`: the root must be available, and the command re-marks the
+app's dir from scratch — a fresh app marker under the current root,
+provisioning replayed (`seed`, config example) without overwriting
+what exists. A host MAY name the verb otherwise, but the reset MUST
+be an explicit operator action, never a default path.
+
+A relocation whose target fails the [forbidden
+locations](#forbidden-locations) control, or whose target root fails
+the [availability guard](#the-availability-guard), is refused before
+anything is copied. `--to` does not name a root: the app lands at
+`<path>` itself, whose root resolves like any data dir — the nearest
+marker-bearing ancestor, `<path>` included, which must already be
+initialized (`init-root` it, or a parent, first). A relocation does
+not change which root the host knows.
+
+### Uninstall and reinstall
+
+Data outlives the record. `app_uninstall` removes the app's code dir
+and its record — never its data dir, its state dir or their markers:
+deleting data is [`purge`](#relocation-relocate), an explicit operator
+command, never a side effect of uninstalling. A reinstall therefore
+finds the data where the plan left it: with no explicit argument and
+no configuration entry, levels 1 to 3 miss (the record is gone, and an
+explicit `dataDir` was per-install), level 4 recomputes the same
+`<root>/<encoded id>` — where the data and its app marker still sit.
+What happens next is the availability guard's first-initialization
+rule: same app, same root, the data is **adopted** as-is; a foreign
+marker or a non-empty dir without one, `APP_DATA_CONFLICT`, nothing
+overwritten. An app
+installed elsewhere than level 4 keeps its data at its old location
+until the operator relocates it or passes the same explicit `dataDir`
+again. The state dir, which carries no marker, is simply reused.
+
+The pre-amendment case is the exception to state, not to silence: an
+install whose data still lives under its code dir is the one already
+carrying the pending-relocation issue, and a reinstall (or an
+`unpack`) replaces the code dir — whatever data still lives under it
+goes with the tree. A conforming host MUST NOT let that loss pass
+silently: it reports what is about to be lost and requires an
+explicit operator acknowledgement before replacing the tree (the
+reference implementation refuses the reinstall until the app is
+relocated, or the operator confirms the loss). Relocating before
+reinstalling is the amendment's own answer.
 
 ## Reference tooling (informative)
 
@@ -2303,7 +2739,7 @@ reference daemon currently registers 22 `app_*` tools (grep
 | `app_install` | `loadAppHandle(dir)` → validate → persist an installed-app record |
 | `app_list` | List installed apps, each with a summary of its `app_run` history |
 | `app_list_applied` | List apps applied to a scope |
-| `app_uninstall` | Remove an installed app (refuses while runs are live) |
+| `app_uninstall` | Remove an installed app (refuses while runs are live; removes the code dir and the record, never the data or state dir) |
 | `app_run` | Spawn a session per selected agent |
 | `app_status` | Fan out an `app_run`'s sessions plus the app's workflow runs |
 | `app_stop` | Kill every session in an `app_run` and mark the run ended |
@@ -2412,6 +2848,31 @@ read a token would hand a compromised page the credentials setup exists
 to protect.
 
 ## Backward compatibility
+
+**Data plan amendment (2026-12-01).** Schema-side additive: the `data`
+block's new keys (`dictionary`, `config`, `seed`, `enforce`) are all
+OPTIONAL, and an `APP.md` without them — or without a `data` block at
+all — validates unchanged; `dir` keeps its type and its non-empty rule.
+Behaviour-side, two changes. A fresh install no longer places data under
+the app's code dir: the data dir resolves by the host's [data
+plan](#the-data-plan-resolution-order), and `data.dir` stops being a
+placement hint and names the legacy location a
+[relocation](#relocation-relocate) copies from. And the [availability
+guard](#the-availability-guard) refuses to create or serve data on a
+root whose marker is absent or names a different root
+(`APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING`) — and refuses to
+overwrite or adopt data it does not recognize
+(`APP_DATA_CONFLICT`), reserving the two marker filenames from the
+plane; `secret` entries refuse agent reads (`APP_DATA_SECRET`). All
+four are new codes, additive like the schema. An install recorded
+before the amendment keeps its recorded `dataDir` and keeps working —
+reported as misplaced and pending relocation — until a relocation moves
+it; nothing is moved or switched by itself. An app that reads a
+hard-coded `<appDir>/data` instead of the recorded location (the
+reference host passes it to the app's processes as
+`AGENTPROTO_APP_DATA_DIR`) ceases to find its data after a fresh
+install: that is the announced behaviour change, not a regression to
+work around. The `schema: app/v1` string is unchanged.
 
 **`access` amendment (2026-11-28).** Purely additive: `access` is a new OPTIONAL frontmatter field; an `APP.md` without it is unaffected. A host built against the earlier schema rejects an `APP.md` that carries it, since the manifest is closed.
 
@@ -2566,6 +3027,23 @@ supersede.
   resolve-and-realpath containment checks of
   [The traversal guard](#the-traversal-guard) on every call — the
   string-level check alone is defeated by a single symlink.
+
+- **Data must outlive the checkout, not the other way round.** The
+  [data plan](#the-data-plan-resolution-order) keeps an app's durable
+  data off its code dir, off git working trees and off temporary
+  folders ([Forbidden locations](#forbidden-locations)): each of the
+  three is a place where a routine process treats untracked files as
+  garbage — a reinstall over the code dir, a worktree cleanup, an OS
+  purge — so data placed there is data scheduled to disappear. The
+  [markers](#root-and-app-markers) make a data root recognizable by an
+  identifier the daemon never invents for itself, so a mounted
+  placeholder does not silently become the data root; the [availability
+  guard](#the-availability-guard) turns a missing volume into a visible
+  refusal (`APP_DATA_UNAVAILABLE`, `APP_DATA_MISSING`) instead of a
+  silently recreated empty tree, and an unrecognized directory into
+  `APP_DATA_CONFLICT` instead of an overwrite. Uninstall keeps the
+  data dir and a reinstall adopts what it recognizes: the record is
+  replaceable, the data is not.
 
 - **`app_install` validates workflow tool ids, not agent tool ids.** The
   reference install path cross-checks every `WORKFLOW.md` `tool` step's
