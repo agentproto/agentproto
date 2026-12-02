@@ -475,23 +475,23 @@ plus high confidence justify the broader trigger (no `targets`). Setting an
 
 ## Example 8: Measured lesson, born from counted outcomes
 
-Born with no LLM judge: an explorer counted 3 escapes out of 4 runs. It enters
-unpromoted (`confidence` at most 0.5, `outcome: mixed`) and only a declared
-gate raises it. Counts are written by the runtime from run records.
+Born with no LLM judge: an automated trial counted 3 successes out of 4 runs.
+It enters unpromoted (`confidence` at most 0.5, `outcome: mixed`) and only a
+declared gate raises it. Counts are written by the runtime from run records.
 
 ```md
 ---
 schema: lesson/v1
-slug: guard-before-rope-zone-11
-title: Strike the guard before the rope in zone 11.
+slug: retry-export-with-smaller-batches
+title: Retry a failing export with batches of 100 rows.
 trigger:
-  description: The player is under the market rope in zone 11 with a guard ahead.
-  tags: [game, zone-11]
+  description: A bulk export fails on timeout with batches of 1000 rows.
+  tags: [export, batching]
 outcome: mixed
 evidence:
   - kind: run
-    ref: explorer/z11-batch-2026-12-02
-    note: 3 of 4 runs got out of zone 11 with this tactic.
+    ref: trials/export-batch-2026-12-02
+    note: 3 of 4 runs completed with batches of 100 rows.
 confidence: 0.5
 success_count: 3
 failure_count: 1
@@ -499,11 +499,11 @@ failure_count: 1
 
 ## When this applies
 
-Zone 11, under the rope, a guard within reach.
+A bulk export times out with large batches.
 
 ## What to do (or avoid)
 
-Attack the guard first, then take the rope.
+Retry with batches of 100 rows.
 ```
 
 **When to use** — the lesson is a counted rate. Raising `confidence` above 0.5
