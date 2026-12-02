@@ -5,6 +5,7 @@ aip: 41
 status: Review
 type: Schema
 created: 2026-05-03
+updated: 2026-12-02
 author: Jeremy André <jeremy@agentik.net>
 requires: [1, 2, 7, 54, 37, 39]
 discussions-to: https://github.com/agentproto/agentproto/discussions/41
@@ -134,6 +135,19 @@ ROUTINEs are typically organized as folders under a workspace:
 Folder name SHOULD match `id` (kebab-cased). Authors MAY nest under
 a category (e.g. `.routines/billing/quarterly-stripe-rotation/`) —
 consumers MUST NOT depend on directory depth.
+
+### Routine sources (2026-12-02 amendment)
+
+A workspace's `.routines/` is one source of routines, not the only one. An
+installed app ([AIP-53](/docs/aip-53), App routines) is another: its
+`routines:` entries point at ROUTINE.md files the app bundles. A host that
+discovers routines from several sources MUST register each routine under its
+**owner** (the workspace, or the app id), and a routine's host-wide id is
+`<owner>/<id>` for an app. Refreshing or pruning the routines of one owner
+MUST NOT remove, disable or change those of another: a pass that deletes
+every registration "not in its desired set" is non-conforming as soon as
+there is a second source, because it wipes the other's. The `enabled` state
+a person set for a routine is kept across refreshes of its owner.
 
 ### Routine libraries
 
@@ -265,7 +279,28 @@ target:
     cwd: "./support-triage"       # OPTIONAL working directory
 ```
 
-`inputs` are passed as the invocation payload. They MAY reference
+#### Target resolution (2026-12-02 amendment)
+
+A `workflow` target names its workflow with `ref`, `file` or `inline`
+(AIP-54, exactly one). A host resolves a `ref` in this order and MUST NOT
+answer "unsupported": a `ref` it cannot resolve is the typed error
+`routine_ref_unresolvable`, the same as for any composed routine ref.
+
+1. **A bundled workflow id.** When the routine is owned by an app
+   (AIP-53 App routines) and the `ref` is a bare id (no `/`, `.` or `@`
+   prefix), it names the workflow with that `id` the app bundles. This is
+   how an app's routine runs the app's own workflow, in the context of that
+   app.
+2. **A relative path.** A `ref` that starts with `./` or `../` is a path to
+   a WORKFLOW.md, relative to the routine's own folder (this is the form of
+   the example above).
+3. **A registry address.** Anything else is a registry-resolvable address
+   (`@acme/workflows/standard/...`).
+
+A `file` is a workspace-relative path as in "Composition pattern" below.
+Resolution happens at registration, never at parse time (rule 9).
+
+`inputs` are passed as the invocation payload.`inputs` are passed as the invocation payload. They MAY reference
 secrets (`${{ vault.NAME }}`) and runtime context (`${{ now }}`,
 `${{ routine.run_id }}`).
 
@@ -541,6 +576,14 @@ Migration path:
 2. Replace `triggers: [{ kind: schedule, ... }]` with
    `routines: [{ ref: ... }]`.
 3. Centralise identity attribution and retry policy on the routine.
+
+### The 2026-12-02 app routines amendment (draft)
+
+Adds "Routine sources" (owners, per-owner pruning) and "Target resolution"
+(a workflow `ref` is a bundled workflow id, a relative path or a registry
+address, never "unsupported"). Additive for every routine that already
+registered: a routine whose `workflow.ref` an implementation rejected is now
+required to resolve, which includes the example of "Target".
 
 ### The 2026-11-08 harness-rename amendment (draft)
 
