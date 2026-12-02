@@ -41,7 +41,7 @@ UI on its behalf. This AIP fixes:
   and descriptive `group` and `label`;
 - the **`SentinelEvent`** envelope: CloudEvents 1.0 structured JSON with
   agentproto extension attributes (`summary`, `subjects`, `terminal`,
-  `consumerref`, `seq`), a subject grammar (`<scheme>:<path>`, e.g.
+  `consumerref`, `seq`, `replayed`), a subject grammar (`<scheme>:<path>`, e.g.
   `github:agentproto/ts#1428`), a full subject hierarchy
   (pull request, then repository, then owner), and a default GitHub PR
   event-type set;
@@ -240,6 +240,7 @@ Canonical envelope (CloudEvents 1.0 structured JSON):
 | `terminal` | boolean | Required. Ends the subject's lifecycle when the spec's `until` is `subject_terminal`. A `terminal: true` event is an always-wake class input for [AIP delivery triage](/docs/aip-delivery-triage); a repeat collapsed by triage is recorded in the ledger under the rule id `coalesced-repeat`. |
 | `consumerref` | string | Optional. The opaque consumer reference a provider was asked to stamp. |
 | `seq` | number | Optional. A monotonic sequence, when the provider assigns one. |
+| `replayed` | boolean | Optional. `true` when the event was produced by a catch-up (§Natural key and `replayed`), absent otherwise. An [AIP-76](/docs/aip-76) journal entry built from the event copies it. |
 
 #### Stop conditions (`until`)
 
@@ -407,8 +408,10 @@ GitHub then calls `POST /inbound/sentinel-<hookKey>` and the provider's
   holders), and tolerates a missing public URL by returning the handle
   unchanged: a named tunnel autostarts after the sentinel runtime, and
   throwing would mark every webhook sentinel `error` before the tunnel
-  is up. Nothing re-points the hook later on its own; restarting the
-  daemon (or re-creating the sentinel) is the remedy.
+  is up. `attach` itself runs only at boot. Once the sentinel is under a
+  feed, the feed re-points the hook later on its own when the address it
+  owns changes (§Hook ownership and ingress signatures); with no feed,
+  restarting the daemon (or re-creating the sentinel) is the remedy.
 - **Inbound verification.** The GitHub HMAC signature is verified
   against the hook store's secret; `ping` deliveries are acknowledged
   with no events; an unsupported event type is acknowledged and dropped,
@@ -573,8 +576,12 @@ the provider's job, never the route bearer token's.
 
 Sentinels remain the subscribers; nothing in their contract changes. Under
 them, a host MAY keep a **feed**: one shared subscription per source and
-scope, with a stable key (`github:owner/repo`, `stripe:acct_example`,
-`mail:inbox`). Two sentinels watching the same scope share one feed, the
+scope, with a stable key (`github:owner/repo`; `stripe:acct_example` and
+`mail:inbox` only illustrate the shape of a key for other sources).
+This AIP ships no provider beyond `local-gh`, `webhook` and `agentpush`:
+the Stripe, mail and Pub/Sub columns below are illustrative of how the
+capabilities map to other sources, not a set of providers it adds, and
+the set of providers stays open. Two sentinels watching the same scope share one feed, the
 same lease pattern [AIP-76](/docs/aip-76) uses for its journal: the first
 subscriber opens it, later ones reuse it, and a feed nobody subscribes to
 is released.
@@ -593,9 +600,12 @@ match, delivery, `until`). A feed adds no second delivery path.
 
 A feed is anchored to a **push ingress**: a public address (URL and route)
 that exactly one daemon owns, with a journal of the requests it received
-(delivery id, status answered, cause, latency). The ownership rule for the
-address itself is in [AIP-73](/docs/aip-73); the journal and the gap
-vocabulary are [AIP-76](/docs/aip-76)'s and are not redefined here.
+(delivery id, status answered, cause, latency): the **ingress request
+journal**, defined here and distinct from the event journal of
+[AIP-76](/docs/aip-76). It records requests, not events, and it is what
+feed health reads (§Feed health). The ownership rule for the address
+itself is in [AIP-73](/docs/aip-73). The *event* journal, with its
+cursor and gap entries, is AIP-76's and is not redefined here.
 
 ### Source adapter capabilities
 
@@ -605,7 +615,7 @@ simulated.
 
 | Capability | Role | GitHub | Stripe | Mail push | Generic webhook |
 |---|---|---|---|---|---|
-| `subscribe` / `attach` / `repoint` | Create and re-point the subscription | repository hook | webhook endpoint | `watch` (expires, renewed) | manual config |
+| `subscribe` / `repoint` | Create and re-point the subscription | repository hook | webhook endpoint | `watch` (expires, renewed) | manual config |
 | `verify` / `normalize` | Signature check and normalization | HMAC over the raw body | Stripe signature | Pub/Sub token | HMAC, **required** |
 | `deliveryHealth(since)` | What the source says it sent, with statuses | `GET hooks/:id/deliveries` | events with `pending_webhooks > 0` | watch expiry | none |
 | `redeliver(ids)` | Ask the source to send again | `POST hooks/:id/deliveries/:delivery/attempts` (days of history) | the source retries by itself | no | no |
@@ -616,9 +626,21 @@ simulated.
 | `expectedCadence` | Minimum expected rhythm (silence detector) | not needed | optional | optional | **declared by the operator**, or absent |
 | `retentionMs` | How long the source keeps its history | days (deliveries) | 30 days | bounded by `historyId` | 0 |
 
-The names above are descriptive of the contract, not of a particular
-package layout. Every capability is optional; an adapter without any of them
-behaves exactly as a provider did before feeds existed.
+The table is **normative for semantics**: what each capability means and
+what a host does when it is present or absent. The names are not new
+members of the [Provider contract](#provider-contract); they map onto it
+as follows, and nothing in that contract changes:
+
+| Capability | Relation to the provider contract |
+|---|---|
+| `subscribe` | `create` (the source-side subscription). |
+| `repoint` | `attach`, run by the feed when the owned address changes. `attach` keeps its meaning and stays required; it is not a second member. |
+| `verify` / `normalize` | The two halves of `parseInbound`. |
+| `snapshotPoll(scope)` | A snapshot-form `poll`. |
+| `deliveryHealth`, `redeliver`, `catchUp`, `naturalKey`, `ping`, `expectedCadence`, `retentionMs` | New **optional** members of the same adapter, with no counterpart in the contract. |
+
+Every capability is optional; an adapter without any of them behaves
+exactly as a provider did before feeds existed.
 
 ### Feed health
 
@@ -651,6 +673,12 @@ Transitions:
   at once when ownership is certainly lost (see `connectors()` in
   [AIP-73](/docs/aip-73)) or the tunnel is down. The host alerts and the
   fallback becomes active.
+- **`suspect` back to `healthy`** after **one** clean check (no routing
+  failure, ownership probe passed, no journal gap, cadence respected). The
+  fallback is never started by `suspect`, so nothing is stopped; the
+  redelivery of any delivery found missing still runs. A clean check from
+  `degraded` does not return to `healthy` by itself: it goes through
+  `recovering`.
 - **`recovering`** when ownership is proven and two consecutive checks are
   clean: the feed catches up, stops the fallback, and returns to `healthy`.
 
@@ -685,7 +713,9 @@ The fallback is the only reason a feed polls:
 - there is a **floor** per feed (one `snapshotPoll` per minute at most
   while `degraded`) and a **ceiling** per credential across all feeds;
 - a `healthy` feed does not poll. It only checks `deliveryHealth` at a low
-  cadence.
+  cadence. A source without `deliveryHealth` has nothing to check: its
+  feed can be `healthy` only through a declared `expectedCadence` and is
+  then watched by silence detection alone, with no call to the source.
 
 `sentinel_poll_now` goes through the feed: it asks the feed to run its
 `snapshotPoll` now, subject to the same floor and ceiling, rather than
@@ -710,6 +740,22 @@ delivery, a feed computes the event's **natural key** (`naturalKey`) and
 consults a persisted `seenNatural` window; an event whose key is already
 there is dropped, whatever path brought it.
 
+Three dedup checks exist, applied in this order, and the first to match
+drops the event:
+
+1. **`seenNatural`**, per feed, keyed by natural key. It is the one that
+   **decides** whether two events are the same fact, because push and poll
+   give one fact different ids. It runs before fan-out to subscribers.
+2. **`seen`**, per sentinel, keyed by `event.id`: the per-event pipeline's
+   idempotency check `(sentinelId, event.id)`. It protects against the
+   same delivery being processed twice by one sentinel.
+3. The event journal of [AIP-76](/docs/aip-76), keyed by `eventId`, when
+   the event is also journaled.
+
+An event that passes (1) is new as a fact; (2) and (3) are exact-id
+guards behind it. They can only drop more, never admit an event (1)
+dropped.
+
 For GitHub, the key is built from the fact and not from the transport:
 
 | Event | Natural key |
@@ -720,7 +766,7 @@ For GitHub, the key is built from the fact and not from the transport:
 | `github.check_suite.completed` | `pr:owner/repo#N:suite:<app>:<workflow>:<sha>` |
 
 An event produced by a catch-up (a redelivery, a snapshot diff) is marked
-`replayed: true`. A replayed event passes the same dedup, so it is
+`replayed: true`. A replayed event goes through the same three checks, so it is
 delivered at most once per natural key. It is a record of the past and
 never a reason to act on the session: it MUST NOT resume a session that is
 dead or parked, and it only triggers the delivery step. Replayed events

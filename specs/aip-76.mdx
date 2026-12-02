@@ -299,17 +299,21 @@ read one **journal**, and neither is a new source of events.
    it (a cursor presented by another principal is forbidden), and
    interchangeable between pull and push: a pull cursor resumes a push
    read and the reverse.
-   A catch-up (a redelivery, or a snapshot diff after an outage) feeds the
-   journal like any other source, and the entries it adds carry
-   `replayed: true`. They are deduplicated on the same natural key as live
-   entries and never reopen a closed session. The feed that produces them
-   (shared subscription, health, fallback) is defined in
-   [AIP-60](/docs/aip-60), which refers to this journal, lease and gap
-   rather than redefining them.
-5. **`truncated`**: a read that starts later than the cursor it was given
+5. **Catch-up entries**: a catch-up (a redelivery, or a snapshot diff after
+   an outage) feeds the journal like any other source. The entries it adds
+   copy the `replayed: true` attribute of the event
+   ([AIP-60](/docs/aip-60) `SentinelEvent`) and never reopen a closed
+   session. The journal itself dedups on `eventId` only, as in item 1. The
+   natural-key check that tells two ids for one fact apart runs **before**
+   the journal, in the feed ([AIP-60](/docs/aip-60) §Natural key and
+   `replayed`); an event it drops never reaches the journal, and when both
+   checks apply the natural key decides first, `eventId` second. The feed
+   (shared subscription, health, fallback) is defined in AIP-60, which
+   refers to this journal, lease and gap rather than redefining them.
+6. **`truncated`**: a read that starts later than the cursor it was given
    (retention, `maxAgeMs`, a gap, a replaced journal) says
    `truncated: true` and returns what remains; it is never an error.
-6. **Push framing** (protocol-level details in the binding): the first
+7. **Push framing** (protocol-level details in the binding): the first
    message confirms the read and states the granted heartbeat; then one
    message per event, each with the cursor positioned after it; a
    heartbeat with the head cursor after every silence of the heartbeat
