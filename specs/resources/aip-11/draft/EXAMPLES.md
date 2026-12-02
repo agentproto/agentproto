@@ -14,7 +14,7 @@ than draft from scratch.
 5. [Lesson superseding another (retirement)](#example-5--lesson-superseding-another-retirement)
 6. [Lesson with conflicting evidence (mixed outcome)](#example-6--lesson-with-conflicting-evidence-mixed-outcome)
 7. [Lesson distilled across many runs](#example-7--lesson-distilled-across-many-runs)
-8. [Measured lesson, born from counted outcomes](#example-8--measured-lesson-born-from-counted-outcomes)
+8. [Measured lesson, born from counted outcomes](#example-8-measured-lesson-born-from-counted-outcomes)
 
 ---
 
@@ -473,7 +473,7 @@ plus high confidence justify the broader trigger (no `targets`). Setting an
 
 ---
 
-## Example 8 — Measured lesson, born from counted outcomes
+## Example 8: Measured lesson, born from counted outcomes
 
 Born with no LLM judge: an explorer counted 3 escapes out of 4 runs. It enters
 unpromoted (`confidence` at most 0.5, `outcome: mixed`) and only a declared
