@@ -68,6 +68,13 @@ interface TunnelProvider {
   delete(key: string): Promise<void>
   status(key: string): Promise<TunnelInfo | null>
   health(): Promise<TunnelHealth>
+  connectors?(identity: string): Promise<TunnelConnector[]>   // optional
+}
+
+interface TunnelConnector {
+  id: string
+  originIp?: string
+  connectedAt?: string             // ISO-8601
 }
 
 interface CreateTunnelInput {
@@ -121,6 +128,44 @@ Rules:
   `active`.
 - A provider never logs credentials, connector tokens or full request
   bodies.
+
+## Hostname ownership
+
+A hostname has **one owner**: at any moment, exactly one daemon answers
+for it. The invariant holds over the whole lifecycle, not only at
+creation:
+
+- **create**: a provider refuses (or reports `error`) a `create` whose
+  hostname is already served by a different tunnel identity, rather than
+  silently sharing it;
+- **restart**: a tunnel that restarts keeps its identity, and a second
+  connector for the same identity on another machine is a conflict to
+  report, not a load-balancing feature;
+- **add hostname**: adding a hostname to an existing tunnel applies the
+  same check as `create`.
+
+### Optional `connectors(identity)`
+
+A provider whose API can list the live connectors of a tunnel identity
+implements `connectors(identity)`, where `identity` is the tunnel's
+**key** (the stable identity of §Terminology; the provider maps it to its
+own `tunnelId` when it needs to). It returns the connectors currently
+attached. A host that sees a connector it did not start has **certain**
+evidence that ownership is shared or lost. Only a provider with
+`connectors()` can offer **guaranteed exclusivity**.
+
+### In-band ownership probe
+
+Without `connectors()`, a host proves ownership from the inside: it
+sends a request to its own public URL carrying a random token it just
+generated, and checks that the token reaches its own handler. The probe
+is **probabilistic**. A pass means this daemon answered this request, not
+that no other connector exists: with several connectors behind one
+hostname the request is spread among them, so each probe has a chance of
+landing on a rival. A host that probes `n` times with a rival serving a
+fraction `p` of requests detects it with probability `1 - (1 - p)^n`
+(about 87.5% after three probes at `p = 0.5`), and MUST present the
+result as such. It MUST NOT claim exclusivity from probes alone.
 
 ## Authentication modes
 
@@ -255,7 +300,9 @@ An implementation is conformant when:
 2. `create` and `delete` are idempotent, and `status` returns `null` for
    an unknown key.
 3. `health` returns a state instead of throwing on a transport failure.
-4. Credentials are stored as the credential store section says, with
+4. A hostname is never served by two tunnel identities, and a host claims
+   exclusivity only from `connectors()`, never from in-band probes.
+5. Credentials are stored as the credential store section says, with
    `0700` / `0600` enforced on every write.
-5. No secret appears in error messages, logs, or `TunnelInfo` other than
+6. No secret appears in error messages, logs, or `TunnelInfo` other than
    the declared `connectorToken` field.
