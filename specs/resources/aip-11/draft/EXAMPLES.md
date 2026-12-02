@@ -14,6 +14,7 @@ than draft from scratch.
 5. [Lesson superseding another (retirement)](#example-5--lesson-superseding-another-retirement)
 6. [Lesson with conflicting evidence (mixed outcome)](#example-6--lesson-with-conflicting-evidence-mixed-outcome)
 7. [Lesson distilled across many runs](#example-7--lesson-distilled-across-many-runs)
+8. [Measured lesson, born from counted outcomes](#example-8-measured-lesson-born-from-counted-outcomes)
 
 ---
 
@@ -469,6 +470,45 @@ re-validated at the next review.
 **When to use** — a pattern has clearly stabilised across many runs. High counts
 plus high confidence justify the broader trigger (no `targets`). Setting an
 `expires_at` keeps the lesson honest even as the underlying environment evolves.
+
+---
+
+## Example 8: Measured lesson, born from counted outcomes
+
+Born with no LLM judge: an automated trial counted 3 successes out of 4 runs.
+It enters unpromoted (`confidence` at most 0.5, `outcome: mixed`) and only a
+declared gate raises it. Counts are written by the runtime from run records.
+
+```md
+---
+schema: lesson/v1
+slug: retry-export-with-smaller-batches
+title: Retry a failing export with batches of 100 rows.
+trigger:
+  description: A bulk export fails on timeout with batches of 1000 rows.
+  tags: [export, batching]
+outcome: mixed
+evidence:
+  - kind: run
+    ref: trials/export-batch-2026-12-02
+    note: 3 of 4 runs completed with batches of 100 rows.
+confidence: 0.5
+success_count: 3
+failure_count: 1
+---
+
+## When this applies
+
+A bulk export times out with large batches.
+
+## What to do (or avoid)
+
+Retry with batches of 100 rows.
+```
+
+**When to use** — the lesson is a counted rate. Raising `confidence` above 0.5
+needs gate evidence (for example a controlled comparison meeting a threshold
+fixed before the runs); a second sighting alone does not.
 
 ---
 
