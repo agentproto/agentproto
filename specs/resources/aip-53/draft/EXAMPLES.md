@@ -37,10 +37,12 @@ Live view of pipeline runs, backed entirely by the app data plane.
 - `ui.tools[]` is the UI's entire reach; the host enforces it on every
   call, server-side.
 
-## 2. Declaring a data dir hint
+## 2. Declaring the `data` block
 
-`data` names where the app's durable data lives, relative to the app
-dir. It is a hint — an explicit `dataDir` at install time overrides it.
+`data` describes what the app's durable data looks like. It never
+places data — the host's data plan decides where it lives (see example
+5). `dir` names the app's legacy location inside its code dir, the
+source a relocation copies from.
 
 ```md
 ---
@@ -51,18 +53,30 @@ agents:
   - id: '@acme/trip-scout'
     path: .agentproto/agents/trip-scout/AGENT.md
 data:
-  dir: "data"
+  dir: "data"                      # legacy location in the code dir — not where data lives
+  dictionary: .agentproto/DATA.md  # the default; shown for clarity
+  config:
+    example: config.example.json   # tracked in the code dir
+    file: config.json              # resolved in the data dir
+  seed: seed                       # copied into the data dir at first initialization
+  enforce: warn                    # the default
 category: travel
 ---
 ```
+
+Every field is OPTIONAL: `data: { dir: "data" }` alone — or no `data`
+block at all, as in every other example on this page — validates
+unchanged against the schema.
 
 `category` is freeform — hosts surface it in catalogs/trees but MUST NOT
 validate it against a fixed enum.
 
 ## 3. Data-plane addressing under the default layout
 
-With `dataDir = <appDir>/data` (the default), both spellings name the
-same file — the legacy `data/` prefix collapses:
+With `dataDir = <appDir>/data` (the pre-amendment default layout —
+recorded installs still carry it; no fresh install lands there any
+more), both spellings name the same file — the legacy `data/` prefix
+collapses:
 
 | App-relative path | Resolves to |
 |---|---|
@@ -76,7 +90,11 @@ same file — the legacy `data/` prefix collapses:
 A path that does not exist under `dataDir` but exists under the app's
 source dir (a pre-`dataDir` install) still resolves there — writes
 update it in place — and `app_data_list` merges both views, data-dir
-entries winning on name clashes.
+entries winning on name clashes. But only while the recorded `dataDir`
+still sits under the code dir: once the app's data lives outside its
+code (a fresh install under the data plan, or a completed relocation),
+the fallback is cut and no read or write resolves under the code dir
+any more.
 
 ## 4. An atomic write, observed
 
@@ -87,7 +105,76 @@ contents or the complete new ones — never a partial file. `.json` paths
 are pretty-printed on write and parsed on read (raw text fallback when
 the bytes do not parse).
 
-## 5. Setup steps: an example app (Muse)
+## 5. The data plan: resolution, markers, relocation
+
+Where an installed app's data lives is the host's decision, resolved by
+precedence, strongest first:
+
+| Level | Source | Example |
+|---|---|---|
+| 1 | explicit argument at install | `app_install { dataDir: "/mnt/durable/trip-planner" }` |
+| 2 | per-app configuration | `apps.dataDirs."@acme/trip-planner": /mnt/durable/trip-planner` |
+| 3 | recorded path | the `dataDir` already on the installed-app record |
+| 4 | global root | `apps.dataRoot`, else `AGENTPROTO_APP_DATA_ROOT`, else `<daemon dir>/app-data` — the app's dir is `<root>/<encoded id>` |
+
+The state dir resolves the same way (`apps.stateRoot`, default
+`<daemon dir>/app-state`). A resolved dir is refused under the app's
+code dir, inside a git working tree, or under a temporary folder; the
+roots get the same check. What a conforming host does:
+
+- `agentproto app data init-root /mnt/durable` writes
+  `.agentproto-data-root.json` — a random id and a date — and nothing
+  else ever writes it. The daemon never creates a root marker by
+  itself. A data dir named explicitly (levels 1 to 3) is the app's
+  directory itself; its root is the nearest `init-root`-marked
+  ancestor, the dir included — no marked ancestor, no initialization.
+- At the app's first initialization the host writes
+  `.agentproto-app-data.json` into the app's dir (the app id, the root
+  id, a date), and records on the installed-app record — which lives
+  on the host's own disk — that the app was initialized under that
+  root id.
+- The volume unplugged: `app_run` is refused with
+  `APP_DATA_UNAVAILABLE`, and nothing is created on the root — no
+  directory, no marker, no parent folders. The volume back: the app
+  runs again, no reinstall, no repair.
+- The volume mounted but wiped: an initialized app is refused with
+  `APP_DATA_MISSING` — its data is gone, which is reported, not
+  silently rebuilt into an empty folder. Writing the loss off is
+  explicit: `agentproto app data reinit <appId>` re-marks the dir from
+  scratch and replays the provisioning.
+- Uninstalled and reinstalled: uninstall removes the code dir and the
+  record, never the data dir; the reinstall recomputes the same
+  `<root>/<encoded id>`, finds the old data and its marker, and
+  adopts it — same app, same root. A dir whose marker names another
+  app or root is refused with `APP_DATA_CONFLICT`, nothing
+  overwritten.
+- `agentproto app data relocate @acme/trip-planner --to
+  /mnt/durable2` copies (never moves), compares both manifests,
+  re-checks the source, switches the record atomically keeping
+  `previousDataDir`, then renames the source
+  `<source>.migrated-<date>` and leaves it intact — reported until
+  purged when it still sits under the code dir, and deleted only by
+  `agentproto app data purge <path>`, with explicit confirmation.
+  `--rollback` returns
+  to the previous dir unless the new one has received a write since the
+  switch; then it takes `--rollback --discard-new`.
+
+And the dictionary the app ships in its code dir (`data.dictionary`,
+default `.agentproto/DATA.md`):
+
+```yaml
+---
+entries:
+  - { path: dossiers/, durability: durable }
+  - { path: cache/,     durability: cache }
+  - { path: keys/,      durability: secret }
+---
+
+Free prose below: who writes which entry, the shape of the values,
+whatever the app's authors need to know. Uncontrolled.
+```
+
+## 6. Setup steps: an example app (Muse)
 
 An app that needs a model login, a Telegram bot paired to the user, and a
 choice of cloud computer. Order matters: the choice comes first so later
@@ -176,7 +263,7 @@ What a conforming host does:
 - Releasing 0.5.0 with one new step re-asks only that step (its
   fingerprint is new); every step the user already completed stays done.
 
-## 6. Exposing tools and a widget to MCP clients
+## 7. Exposing tools and a widget to MCP clients
 
 A browser-control app that publishes two read tools it bundles, one tool of
 an imported MCP server that comes with a widget, and the one `ui://` view a
@@ -254,7 +341,7 @@ Each of these edits makes the loader refuse the manifest:
 - keeping `resources` but removing the `imported:` entry from `tools`;
 - adding `ui://browser/screenshot` a second time to `resources`.
 
-## 7. A consumer that requires Webpilot's tools
+## 8. A consumer that requires Webpilot's tools
 
 A job-hunting app whose agents drive the user's browser through Webpilot. It
 does not bundle browser tools of its own: it requires `@acme/browser-host` and

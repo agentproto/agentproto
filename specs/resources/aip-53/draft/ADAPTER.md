@@ -168,14 +168,83 @@ implementation:
 ## The data plane
 
 Implement [The app data
-plane](/docs/aip-53#the-app-data-plane-app_data_) verbatim — the
-resolution rules (persisted `dataDir`, legacy `data/` collapse under the
-default layout, legacy-root fallback, merged listing), the traversal
-guard (no absolute paths, no drive-letter prefixes, resolved-target
-containment, plus a realpath check so symlinks cannot escape), and the
-atomic write (tmp + `rename`, never a partial file). The guard runs on
-every call, read and write alike. `app_state_append` never reaches
-agent sessions or a UI allowlist by default.
+plane](/docs/aip-53#the-app-data-plane-app_data_) verbatim. As of the
+2026-12-01 data-plan amendment the placement side is host-owned:
+
+1. **The data plan.** Resolve an installed app's data dir by
+   precedence: an explicit install argument, then the per-app
+   configuration entry (`apps.dataDirs.<appId>`), then the recorded
+   path, then the global root (`apps.dataRoot`, else
+   `AGENTPROTO_APP_DATA_ROOT`, else `<daemon dir>/app-data`, the app's
+   dir `<root>/<encoded id>`). Levels 1 to 3 name the app's dir
+   itself; its root is the nearest ancestor carrying the root marker,
+   the dir included, and no marker-bearing ancestor means
+   `APP_DATA_UNAVAILABLE`, nothing created. The state dir follows the
+   same mechanism under `apps.stateRoot`. `APP.md`'s `data.dir` no
+   longer places anything: it names the legacy location inside the
+   code dir, the source a relocation copies from.
+2. **Forbidden locations.** Refuse a resolved dir — and the roots —
+   under the app's code dir, inside a git working tree, or under a
+   temporary folder, after resolving symlinks. The control runs at
+   config load and at install/relocation time, not per start. A
+   recorded dir that predates the control keeps working, reported as
+   an issue.
+3. **Markers and the availability guard.** `.agentproto-data-root.json`
+   at the root is written only by the operator's
+   `app data init-root` command — never by the daemon.
+   `.agentproto-app-data.json` per app dir, plus the initialized flag
+   and root id on the installed-app record. Before any read or write,
+   data or state: root marker absent or different → refuse with
+   `APP_DATA_UNAVAILABLE`, create nothing; initialized app's dir or
+   marker missing → refuse with `APP_DATA_MISSING`, recreate nothing;
+   app marker unreadable or naming another app or root → refuse with
+   `APP_DATA_CONFLICT`, overwrite nothing. First initialization
+   adopts an existing dir only when its marker names this app AND
+   this root; uninstall never deletes the data or state dir, so a
+   reinstall finds and re-adopts its data. Both marker filenames are
+   reserved: no `app_data_read`/`app_data_write` may resolve onto
+   them.
+4. **Addressing.** The persisted `dataDir` is the primary root; the
+   legacy `data/` collapse and the legacy code-root fallback apply only
+   to records whose data still sits under the code dir — the fallback
+   is cut once data lives outside (fresh install or completed
+   relocation), for reads, writes and listing alike.
+5. **The traversal guard.** No absolute paths, no drive-letter
+   prefixes, resolved-target containment, plus a realpath check so
+   symlinks cannot escape. The guard runs on every call, read and
+   write alike.
+6. **The atomic write.** Tmp + `rename`, never a partial file; parent
+   directories created lazily, but only past the availability guard.
+   `app_state_append` never reaches agent sessions or a UI allowlist by
+   default.
+7. **Relocation.** `app data relocate` copies, never moves: refuse busy
+   apps, lock per app, manifest the source (paths, sizes, SHA-256),
+   copy (symlinks as links, an escaping link is blocking; SQLite with
+   its `-wal`/`-shm`), verify both manifests and re-check the source,
+   switch the record atomically keeping `previousDataDir`, rename the
+   source `<source>.migrated-<date>` and leave it — reported until
+   purged when it still sits under the code dir. Without `--to` the
+   target is the configuration-named location; `--to` names the app's
+   new dir itself, whose root (nearest marker-bearing ancestor) must
+   already be initialized. One invocation moves data and state
+   together. `--rollback` only without writes since the switch, else
+   `--discard-new`. `app data purge <path>` deletes a retired dir
+   only, explicit confirmation required; `app data reinit <appId>` is
+   the explicit write-off after `APP_DATA_MISSING`.
+8. **The `data` block and the dictionary.** `dictionary`
+   (default `.agentproto/DATA.md`) is read from the code dir; its
+   `entries` header carries one line per top-level entry with `path`
+   and `durability` (`durable` | `cache` | `secret`). Matching is by
+   top-level segment, trailing slash optional. `config.example` is
+   tracked in the code dir, `config.file` resolves in the data dir;
+   at first initialization the host copies the example to
+   `config.file` when missing and copies `seed` without overwriting
+   what exists — provisioning is never refused by `enforce`.
+   `enforce: warn` (default) logs an undeclared write, `strict`
+   refuses it; a `secret` entry refuses agent reads with
+   `APP_DATA_SECRET` (listing still shows it, the app's own UI may
+   read it); a `cache` entry is dropped whole or not at all. Every
+   field is optional: an `APP.md` without them validates unchanged.
 
 ## Packaging
 
@@ -194,6 +263,7 @@ unconditionally, digest mismatch refuses the unpack.
 - [ ] `window.McpApp` injected before page scripts; raw envelope returned
 - [ ] Allowlist enforced server-side on every UI call
 - [ ] Traversal guard rejects `../`, absolute, drive-letter, and symlink-escape paths
+- [ ] Data dir resolves by the data plan (install argument → `apps.dataDirs.<id>` → record → `apps.dataRoot`); code-dir, git-worktree and tmp locations refused; the root marker is never written by the daemon; `APP_DATA_UNAVAILABLE` / `APP_DATA_MISSING` / `APP_DATA_CONFLICT` refused before any read or write and the two marker filenames reserved from the plane; a relocation copies, verifies both manifests, and never deletes the source; uninstall keeps the data and state dirs
 - [ ] Writes are atomic (tmp + rename)
 - [ ] `setup[]` (when present): ids unique, `when` references earlier steps, one `persist` slot, `choice.default` among its options, no `persist.answer` on secrets
 - [ ] `setup` ledger holds no secret value; `cmd` steps need explicit consent; headless runs stop at `setup_required`
