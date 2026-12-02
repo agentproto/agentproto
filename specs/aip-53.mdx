@@ -275,6 +275,7 @@ interface AppExposedTool {
   inputSchema?: Record<string, unknown>
   mcpName?:     string              // required for an imported id
   approvalArg?: string              // only with access: "approve"
+  timeoutMs?:   number              // only on an imported id: per-call timeout, see "Call timeout"
 }
 
 /**
@@ -438,8 +439,10 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     `^[a-z][a-z0-9]{1,15}$`. Each entry of `tools` MUST have a unique
     `id`, an `access` of `read`, `write` or `approve`, a non-blank
     `description` of at most 300 characters, and no key besides `id`,
-    `access`, `description`, `inputSchema`, `mcpName` and `approvalArg`;
-    `approvalArg` MUST NOT be set unless `access` is `approve`; no `id` or
+    `access`, `description`, `inputSchema`, `mcpName`, `approvalArg` and
+    `timeoutMs`; `approvalArg` MUST NOT be set unless `access` is `approve`;
+    `timeoutMs` MUST NOT be set on a bundled id and, on an `imported:` id,
+    MUST be an integer from 1000 to 3600000; no `id` or
     `mcpName` may start with `approval`; an `imported:` id MUST have an
     `mcpName` and `access: read`; a bundled id MUST resolve to a TOOL.md
     the app bundles, which MUST NOT declare `mutates` or carry a
@@ -1288,8 +1291,8 @@ host MUST also:
 #### Tool entries
 
 An entry carries `id`, `access` and `description`, and MAY carry
-`inputSchema`, `mcpName` and `approvalArg`. It is a closed object: any
-other key is refused.
+`inputSchema`, `mcpName`, `approvalArg` and (imported ids only)
+`timeoutMs`. It is a closed object: any other key is refused.
 
 - `id` is non-empty. It is the id of a TOOL.md the app bundles, or
   `imported:<alias>/<tool>` for a tool of an MCP server the app imports.
@@ -1390,6 +1393,39 @@ An exposed imported tool behaves like the original:
   list the tool without it. The host copies `ui` only; other `_meta` keys
   of the listing are not forwarded.
 - **Undeclared inputs are dropped.** See `inputSchema` below.
+- **A call has a bounded, configurable time.** See Call timeout below.
+
+##### Call timeout (2026-12-02 amendment)
+
+A call to an imported tool is not pass-through in time: a host MUST bound
+how long it waits for the server, and the bound MUST be configurable, since
+a tool may legitimately run for minutes (a long game session, a render, an
+analysis) and a host default of one minute would cut it off.
+
+1. **Where it is set.** `callTimeoutMs` on the host's record of the import
+   (the host's own import surface, outside this manifest) applies to every
+   tool of that alias. An `exposes.tools[]` entry for an `imported:` id MAY
+   carry `timeoutMs`, which applies to that tool and wins over the import's
+   value. Both are integers from 1000 to 3600000 (one second to one hour).
+   With neither, the host default applies, which MUST be documented and
+   SHOULD NOT be lower than 60000.
+2. **What it bounds.** The timeout is the time the host waits for the
+   response **without a sign of life**. A progress notification from the
+   server for the call restarts the wait, so a tool that reports progress
+   is not cut while it works. Whatever the progress, a **total** bound also
+   applies: the host's maximum, at most 3600000, which a larger
+   `callTimeoutMs` or `timeoutMs` does not exceed.
+3. **On expiry.** The host stops waiting, sends the server MCP
+   `notifications/cancelled` for the request, and answers its caller with an
+   error that names the tool and says the call timed out. A result that
+   arrives afterwards is dropped, never returned late and never to another
+   caller.
+4. **Who is covered.** Every path through the host: a workflow tool step
+   (AIP-15), an agent's call through the host, an exposed tool called by an
+   MCP client of the app, a UI call. A client that calls the host over MCP
+   has a request timeout of its own; that is a separate bound, and a host
+   that serves such a client SHOULD tell it a long call is expected (for
+   instance by sending progress for the call).
 
 #### `inputSchema`
 
@@ -1450,7 +1486,7 @@ back to registering the entries that still look valid.
 declares `exposes` as a closed object and each tool entry as a closed
 object. It expresses the `prefix` pattern, the required keys of an entry,
 the `access` enumeration, the 300-character bound, `approvalArg` only with
-`approve`, an `imported:` id requiring `mcpName` and `access: read`, the
+`approve`, `timeoutMs` only on an `imported:` id and its range, an `imported:` id requiring `mcpName` and `access: read`, the
 `approval` refusal on `id` and `mcpName`, the `ui://` URI pattern and its
 uniqueness, `prefix` being required once `tools` is non-empty, and
 `resources` needing an `imported:` entry (with `if`/`then` and `contains`).
@@ -2924,6 +2960,13 @@ service that carries `expose` rather than ignoring it, which is the
 intended fail-safe: an app that needs a public URL must not be installed
 by a host that would silently leave it unreachable. The `schema: app/v1`
 string is unchanged.
+
+**Imported call timeout amendment (2026-12-02).** Purely additive:
+`timeoutMs` is a new OPTIONAL key of an `exposes.tools[]` entry for an
+`imported:` id. A host built against the earlier closed schema rejects an
+entry that carries it rather than ignoring it. A host that sets no
+`callTimeoutMs` and no `timeoutMs` behaves as before, bounded by its own
+default, which is now required to be documented.
 
 **`setup[]` amendment (2026-10-18).** Purely additive: `setup` is a new
 OPTIONAL frontmatter field, no existing field changes meaning, and an
