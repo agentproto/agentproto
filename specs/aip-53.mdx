@@ -448,7 +448,13 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     `mcpName` may start with `approval`; an `imported:` id MUST have an
     `mcpName`; a bundled id MUST resolve to a TOOL.md
     the app bundles, which MUST NOT declare `mutates` or carry a
-    `mutator` or `write` tag when the entry is `read`; two entries MUST
+    `mutator` or `write` tag when the entry is `read` — the TOOL.md
+    read-check covers bundled ids only, and for an `imported:` id the
+    class is the author's declaration, which nothing lets the loader
+    verify; an `imported:` entry that sets both `approvalArg` and an
+    `inputSchema` with `properties` MUST name, in `approvalArg`, a key
+    that `properties` declares, or the input filter would strip the
+    approval reference before the call reaches the tool; two entries MUST
     NOT compute the same MCP name, and a computed name MUST NOT exceed 64
     characters. A non-empty `resources` MUST hold distinct `ui://` URIs
     and MUST come with at least one `imported:` entry in `tools`.
@@ -1448,6 +1454,12 @@ reference. It is a shape hint for clients and authors, not an enforcement
 point: whether a given approval is valid is decided by the host's approval
 engine when the tool consumes it.
 
+The gate holds for an `imported:` entry too, one step earlier. The host
+cannot see what a foreign server's tool does, so it checks the approval
+reference before the call is forwarded: an imported `approve` tool that
+tried to decide an approval of its own would be deciding nothing the host
+recognizes (see [Imported tools](#imported-tools)).
+
 #### Imported tools
 
 An `imported:<alias>/<tool>` id exposes a tool of an MCP server the app
@@ -1456,15 +1468,27 @@ imports. Its spelling has no MCP-safe form, so:
 - `mcpName` is REQUIRED. The loader MUST refuse an `imported:` entry
   without it;
 - `access` MAY be `read`, `write` or `approve`. Nothing in the manifest
-  lets a host check a foreign server's tool against a TOOL.md, so the class
-  is the author's declaration: an author MUST NOT declare `read` for a tool
-  that changes anything (navigates, clicks, writes a file, posts). A `write`
-  or `approve` imported tool follows the same visibility as a bundled one:
-  hidden in the host's default `read` mode, offered only in a wider mode, to
-  an agent that opts in by name, or through a `requires.apps[].tools`
-  grant. A host that serves exposed tools over any other surface (an HTTP
-  tool-call route, for example) MUST apply the same rule there and MUST
-  NOT run a `write` or `approve` tool without an identified caller session;
+  lets a host check a foreign server's tool against a TOOL.md, so the
+  class is the author's declaration — one the loader cannot verify: an
+  author MUST NOT declare `read` for a tool that changes anything
+  (navigates, clicks, writes a file, posts). A `write` or `approve`
+  imported tool follows the same visibility as a bundled one: hidden
+  while the operator's setting exposes `read` tools only (the default),
+  offered only in the `all` mode of that setting
+  (`defaults.apps.exposedTools`, see [Access classes and default
+  visibility](#access-classes-and-default-visibility)), to an agent that
+  opts in by name, or through a `requires.apps[].tools` grant. A host
+  that serves exposed tools over any other surface (an HTTP tool-call
+  route, for example) MUST apply the same rule there: a `write` or
+  `approve` tool runs only for a caller whose grant names its exact MCP
+  name — an agent session's AGENT.md opt-in, or the equivalent grant on
+  that surface; identifying the caller is never authorization by
+  itself. An `approve` imported entry keeps the approval requirement of
+  [Why approval tools are refused](#why-approval-tools-are-refused):
+  the host MUST gate the call through its own approval engine — the
+  reference `approvalArg` names is validated host-side before the call
+  is forwarded, and a call that does not carry a valid approval never
+  reaches the foreign server;
 - the host MUST dispatch the call to the named server and to nothing else,
   and never resolves the id among its own tools.
 
@@ -1536,6 +1560,14 @@ narrow a foreign tool: an exposed screenshot tool that declares
 so a client cannot make the import write a file. For any other entry, a
 host SHOULD validate the input against the schema before it runs the tool.
 
+An `imported:` entry that sets both `approvalArg` and an `inputSchema`
+with `properties` MUST name, in `approvalArg`, a key that `properties`
+declares: the filter would otherwise strip the approval reference
+before the call reaches the tool, and an `approve` tool that never
+receives its reference is a broken tool. The loader refuses the entry
+otherwise — the check compares one key's value with another key's key
+set, which JSON Schema cannot express (see the schema note below).
+
 #### `resources`
 
 `resources` is the app's allowlist of views. It is an array of distinct
@@ -1586,7 +1618,9 @@ schema accepts: an `exposes.agents` or `workflows` entry that names no
 agent or workflow of the app, a bundled `id` with no TOOL.md or a `read`
 entry whose TOOL.md is tagged `mutator`, two entries with the same
 computed name, a computed name over 64 characters, a duplicate `id`, a
-prefix or an `id` that collides with a host's own tool names, and a
+prefix or an `id` that collides with a host's own tool names, an
+`approvalArg` whose name the entry's own `inputSchema.properties` does
+not declare, and a
 description whose length differs between UTF-16 code units and code
 points. The loader is the authority on all of them (conformance rule 12).
 
@@ -3039,6 +3073,16 @@ to protect.
 
 ## Backward compatibility
 
+**Imported tool access amendment (2026-12-02).** Not purely additive: an
+`imported:` entry of `exposes.tools` MAY now declare `access: write` or
+`approve`, where the loader previously refused anything but `read`, and
+the schema drops the `access: read` const on imported ids. A manifest
+whose imported entries are all `read` is unaffected. A host built against
+the earlier text refuses an imported `write` or `approve` entry rather
+than silently treating it as `read`, which is the intended fail-safe: an
+app whose imported tool writes must not run on a host that would expose
+it as a read. The `schema: app/v1` string is unchanged.
+
 **App events amendment (2026-12-02).** Purely additive: `events` is a new
 OPTIONAL frontmatter field and an `APP.md` without it is unaffected. A
 host built against the earlier closed schema rejects an `APP.md` that
@@ -3170,14 +3214,18 @@ supersede.
   so a host MUST apply the visibility rule on every call path, not only
   when it lists tools, and a manifest MUST NOT be able to widen it. An
   `imported:` entry forwards to a server the app does not control: its
-  class is the author's declaration and a `write` or `approve` one gets
-  the same visibility as a bundled one (see
-  [Imported tools](#imported-tools)), the result is returned unchanged, and the input is
-  cut down to the keys `inputSchema` declares, which is how an app keeps a
-  foreign tool's file-writing or otherwise dangerous argument out of
-  reach. `exposes.resources` is an allowlist and not a filter: a host
-  MUST NOT relay a URI that is not in it, and MUST NOT relay a server's
-  full `resources/list`. No exposed tool can decide an approval (see
+  class is the author's declaration — an imported `read` is never a
+  verified claim — and a `write` or `approve` one gets the same
+  visibility as a bundled one (see [Imported
+  tools](#imported-tools)), which is what bounds whether a writing or
+  approving import runs at all. The result is returned unchanged, and
+  the input is cut down to the keys `inputSchema` declares — a filter
+  on the call's arguments, not on the tool's side effects, which is how
+  an app keeps a foreign tool's file-writing or otherwise dangerous
+  argument out of reach. `exposes.resources` is an allowlist and not a
+  filter: a host MUST NOT relay a URI that is not in it, and MUST NOT
+  relay a server's full `resources/list`. No exposed tool can decide an
+  approval (see
   [Why approval tools are refused](#why-approval-tools-are-refused)).
 
 - **The UI tools allowlist is the primary security boundary.** A UI
