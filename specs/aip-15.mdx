@@ -11,7 +11,7 @@ aip: 15
 status: Review
 type: Schema
 created: 2026-04-28
-updated: 2026-11-08
+updated: 2026-12-02
 author: Jeremy André <jeremy@agentik.net>
 requires: [1, 2, 7, 14, 16, 30, 58]
 resources: ./resources/aip-15/draft
@@ -400,6 +400,11 @@ Pause the run until an external event resumes it.
 Storage: the runtime persists run state at the suspend point and
 re-dispatches on a matching event. The manifest does not name the
 storage; that's adapter-specific.
+
+The step resumes only on an event that matches `resume.on`, and its
+`timeout_ms` / `on_timeout` are honoured, exactly as
+[conformance rule 8](#conformance-rules) states: a runtime that resumes a
+suspend step on anything else, or ignores the timeout, is non-conforming.
 
 ##### `kind: "approval"`
 
@@ -878,19 +883,27 @@ interface WorkflowHandle {
    below). In-memory-only implementations MUST refuse to register
    suspendable workflows or document the limitation explicitly.
 
-   This codifies the shipped daemon runner's behaviour: on reload, a
-   run parked awaiting either a human approval or an external suspend
-   event is exempt from being failed — both its `awaitingApproval` and
-   its `awaitingSuspend` record are durable and re-registered so a
-   subsequent decision or resume still lands, while any other in-flight
-   run (`running`, or `awaiting-input` with neither record) is marked
-   `failed` with "interrupted by daemon restart" (see
-   `packages/runtime/src/workflow-runner.ts`'s module doc comment and
-   its `loadRuns` / reload re-registration logic). A decision or resume
-   delivered after a restart still lands for either kind — the event
-   fires, any ledger write happens — but the run's own execution cannot
-   resume mid-workflow, so it settles `failed` with a message naming
-   that cause, identically for both kinds.
+   **Replay is the requirement; failing the run is a documented
+   limitation.** The MUST above is that the run can continue from the
+   suspend step after a restart: the parked state is durable, the step's
+   listener and deadline (rule 8) are re-registered on reload, and a
+   matching event or a deadline that passed while the process was down
+   resumes the run mid-workflow from the step journal. An implementation
+   that cannot yet replay MUST say so (the rule's own "document the
+   limitation" clause). The shipped daemon runner is such an
+   implementation today: on reload a run parked awaiting a human approval
+   or an external suspend is exempt from being failed (its
+   `awaitingApproval` and `awaitingSuspend` records are durable and
+   re-registered), any other in-flight run (`running`, or `awaiting-input`
+   with neither record) is marked `failed` with "interrupted by daemon
+   restart", and a decision or resume delivered after a restart lands (the
+   event fires, any ledger write happens) but the run's own execution
+   cannot resume mid-workflow, so it settles `failed` with a message
+   naming that cause, identically for both kinds. That `failed` outcome is
+   a limitation to be removed by replay, not the intended behaviour: the
+   two sentences of this rule (MUST resume after a restart; settles
+   `failed` today) are reconciled by reading the first as the requirement
+   and the second as its current, documented non-conformance.
 
    **2026-09-25 — the `kind: "suspend"` carve-out is closed.** This
    rule previously required durable persistence for `kind: "approval"`
@@ -901,6 +914,51 @@ interface WorkflowHandle {
    step kinds get identical restart treatment today, so the earlier
    carve-out no longer describes shipped behaviour and this rule stops
    pretending otherwise.
+
+8. **A suspend step resumes on a matching event, or on its deadline.**
+   For a `kind: "suspend"` step with `resume: { on, timeout_ms?,
+   on_timeout? }`:
+
+   a. **Matching.** An event matches when its name is equal, as a string,
+      to an entry of `on` (no pattern, no prefix). The host wires one
+      listener per entry when the run reaches the step and removes them
+      when the step settles. An event whose name is not in `on` MUST NOT
+      resume the step. The step resumes at most once, on the first match;
+      later events are ignored. An event emitted before the run reached the
+      step does not resume it (a host MAY buffer events, and then MUST say
+      so).
+   b. **Outputs.** The step's output is `{ eventName, eventPayload }`:
+      `eventName` is the matched name, `eventPayload` the event's payload
+      as an object (`{}` when the event carries none), validated against
+      the step's `outputs` like any step output.
+   c. **Manual resume.** A resume addressed to the run by id (an operator
+      or approval surface) is another way to deliver an event, and is
+      accepted only with an event name that is in `on`; it carries a
+      payload and produces the output of (b). It is not a way to resume
+      with a name the manifest does not list.
+   d. **Timeout.** When `timeout_ms` is set, the deadline is the instant
+      the run suspended plus `timeout_ms`, stored as an absolute time with
+      the parked state. If no matching event arrived by then, `on_timeout`
+      applies: `cancel` (the default when `timeout_ms` is set and
+      `on_timeout` is absent) settles the run `cancelled`; `continue`
+      proceeds to the step's `next` with output
+      `{ eventName: "timeout", eventPayload: {} }` (`timeout` is reserved:
+      an `on` entry MUST NOT be `timeout`); a step id proceeds at that
+      step, resolved and checked at registration like a `branch` target (a
+      value that is neither keyword nor an existing step id is a
+      registration error). Without `timeout_ms` the step waits without
+      limit. A timer started and a match arriving at the same moment
+      resolves to whichever the host recorded first, never both.
+   e. **After a restart.** The listeners and the deadline are re-registered
+      with the parked state (rule 7); a deadline already passed at reload
+      applies `on_timeout` at once.
+
+   Conformance test: a workflow with `on: ["a.ok"]` is resumed by `a.ok`
+   with payload `{ "n": 1 }`, and its output carries `eventName` `a.ok` and
+   that payload as `eventPayload`. It is not resumed by `b.ok`. With
+   `timeout_ms: 50` and no event it settles by `on_timeout` after about
+   50 ms, for each of `cancel`, `continue` and a step id. A manual resume
+   naming `b.ok` is refused.
 
 ### Implementer's guide
 
@@ -1016,6 +1074,18 @@ see [§ rule 7](#conformance-rules)). No field or wire change; this is a
 strengthening of an existing MUST, not a new capability. An
 implementation that previously relied on the carve-out to leave
 `kind: "suspend"` in-memory-only is non-conforming as of this revision.
+
+### Suspend matching, timeout and the restart wording (2026-12-02 revision)
+
+Adds [conformance rule 8](#conformance-rules): a suspend step resumes only
+on an event matching `resume.on`, and honours `timeout_ms` and
+`on_timeout` (before this revision the manifest named them but no rule
+required a runtime to match events or time out). It also settles the
+apparent contradiction in rule 7 between "MUST persist enough state to
+resume after a restart" and the codified "settles `failed`" behaviour:
+replay is the requirement, failing is a documented limitation until a
+runtime replays from its step journal. No field or wire change; a runtime
+that already matched and timed out conforms.
 
 ### Agent step outcome deferred to AIP-58 (2026-09-25 revision)
 
