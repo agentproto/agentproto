@@ -5,7 +5,7 @@ aip: 58
 status: Review
 type: Schema
 created: 2026-09-25
-updated: 2026-11-08
+updated: 2026-12-02
 author: Jeremy André <jeremy@agentik.net>
 requires: [1, 2, 15, 16, 37, 46]
 resources: ./resources/aip-58/draft
@@ -482,6 +482,34 @@ spawned.
 terminal — the step never starts in this run — and its `data` carries
 `{ reason: "branch-not-taken", branchId }`.
 
+**Namespaced types** (added 2026-12-02). Next to the closed `run.*` and
+`step.*` set, an event's `type` MAY be a namespaced type `<ns>:<name>`, so
+a host or an app can record its own domain events in the run's log (an
+integration's `acme:order-shipped`) without squeezing them into a `step.output`
+payload.
+
+- **Form.** `<ns>` matches `[a-z][a-z0-9-]*`, `<name>` matches
+  `[a-z][a-z0-9._-]*`, joined by one `:`. The colon is what separates the
+  two spaces: every closed type has a `.` and no `:`, so a namespaced type
+  never collides with one, and the closed set stays closed (a type with no
+  `:` that is not in the table is invalid).
+- **Reserved namespaces.** `run`, `step`, `aip` and `agentproto` are
+  reserved to the specs and MUST NOT be used by a host or an app. Any other
+  namespace belongs to whoever names it (an app id, a vendor); the host
+  SHOULD refuse to write a namespace to a run that has no declared claim to
+  it.
+- **Host-written.** Like every event, a namespaced event is appended by the
+  host, never by a step body or by the emitter directly (see Security
+  considerations). The host MAY append one on behalf of an app, a tool or
+  a loop that reported it.
+- **No effect on the run.** A namespaced event MUST NOT change the run's
+  status, a step's status, an outcome, the journal or any spend figure. It
+  is observation only. It carries `seq`, `ts` and `runId` like any event,
+  `stepId` when it belongs to a step, and a `data` object.
+- **Readers.** A consumer MUST ignore a namespaced type it does not know
+  (and `run.events` MUST still return it in `seq` order); it MUST NOT fail
+  a run read because one is present.
+
 A reader resumes an in-progress stream from any `seq` it already has —
 the HTTP projection's SSE `Last-Event-ID` header carries exactly this
 value (§Operations). **The event log is the only interface a UI or
@@ -837,6 +865,14 @@ One field was renamed on 2026-11-08: `StepRecord.driver.adapter` is now
 implementation keeps writing the old key until its next breaking release
 (AIP-70 §4), so a consumer that reads both generations reads `harness` first
 and falls back to `adapter`.
+
+### The 2026-12-02 namespaced event types amendment (draft)
+
+§5 gains namespaced event types `<ns>:<name>` next to the closed `run.*` /
+`step.*` set, and `event.schema.json` accepts them. Additive: every event a
+host wrote before still validates, a reader that rejected unknown types
+needs to ignore the namespaced ones, and no state, journal or spend rule
+changes.
 
 ### The 2026-11-26 turn-task amendment (draft)
 
