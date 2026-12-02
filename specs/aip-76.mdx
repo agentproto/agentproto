@@ -443,6 +443,39 @@ final     { jsonrpc, id, result: { resultType: "complete", _meta } }   only when
 9. The response is not decorated: the final frame carries no `ttlMs`,
    `cacheScope` or `serverInfo`.
 
+### Upstream events from an imported server (added 2026-12-02, per AIP-53)
+
+Everything above is the host serving events to a client. An MCP server that
+an app imports ([AIP-53](/docs/aip-53)) can also be the **source**: the
+host is then the client, and the server announces events of the app. This
+is the consumer direction, and it reuses the same envelope.
+
+1. **The notification.** The server MAY send `notifications/events/event`
+   with params `{ eventId, name, timestamp, data, cursor }`, exactly the
+   envelope of "The delivered envelope", on its connection to the host,
+   without the host having opened `events/stream` or sent `events/subscribe`
+   (a notification with no `io.modelcontextprotocol/subscriptionId` in
+   `_meta` is an unsolicited event). `cursor` is `null` and ignored: this
+   direction has no replay, so an event sent while the host is not connected
+   is lost.
+2. **Names are the app's.** `name` is a name the importing app declared in
+   its `events:` (AIP-53 App events), without the `app:` prefix. The host
+   accepts only declared names, validates `data` against the declaration's
+   `payloadSchema`, drops an `eventId` it already routed for that app, bounds
+   the rate, and drops an envelope over 256 KiB (it cannot be clamped to a
+   valid payload). Everything else is dropped and logged, never routed.
+3. **Routing is the host's.** An accepted event is published on the host
+   event bus as `app:<appId>/<name>` (AIP-37 App events). The server cannot
+   address a consumer; it names an event, and whoever the app's declarations
+   and the host's bindings connect to it receives it.
+4. **No capability needed on the server side beyond sending.** A server that
+   never sends the notification is unchanged, and a host that does not
+   accept it ignores the notification, as MCP requires of an unknown
+   notification.
+5. **Not the push or poll surface.** This direction is not an `events/*`
+   method: it creates no subscription, no lease and no journal, and an event
+   received this way does not enter the journal of "Pull and push reads".
+
 ### Error mapping
 
 | EVENT error | JSON-RPC code | Carried as |

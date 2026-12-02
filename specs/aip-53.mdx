@@ -201,6 +201,7 @@ interface AppDefinition {
   access?:       AppAccess                             // who may open the app from another device, see "Remote access"
   setup?:        AppSetupStep[]                       // post-install configuration pipeline — see "Setup steps"
   services?:     AppService[]                          // long-running processes the host starts with the app, see "Services"
+  events?:       AppEvent[]                            // domain events the app announces, see "App events"
   exposes?:      AppExposes                            // agents, workflows, MCP tools and ui:// views offered outside the app, see "Exposed tools and resources"
   boundaries?:   AppBoundaries                         // filesystem zones of the sessions the app spawns, see "Session boundaries"
   externalReadRoots?: string[]                         // host dirs outside the app dir, absolute or ~-relative, read-only
@@ -330,7 +331,7 @@ frontmatter is `.strict()` and carries no `systemPrompt` field, so the
 free-text prompt only ever lives in an `AGENT.md` body.
 
 `workflows`, `attach`, `ui`, `artifact`, `skill`, `artifacts`, `dev`,
-`data`, `category`, `setup`, `services`, `exposes`, `requires`, `boundaries`, `externalReadRoots`, and `workspace` are all optional. An app with agents
+`data`, `category`, `setup`, `services`, `events`, `exposes`, `requires`, `boundaries`, `externalReadRoots`, and `workspace` are all optional. An app with agents
 and nothing else is still a conforming app, as is a UI-only app with an
 empty `agents` array.
 
@@ -1208,6 +1209,88 @@ the reference implementation resolves any non-empty `cwd`, including an
 absolute path or one with `..` segments, which places a service outside
 its app directory. The schema rejects both. A host SHOULD refuse such a
 `cwd` too.
+
+### App events (`events[]`)
+
+`events` is OPTIONAL. When present it declares the **domain events** the app
+announces: things that happen inside it that other parts of the host may
+react to (a game loop that needs a person, a pipeline that finished). An
+event is a name, a description and an optional payload schema. Declaring
+one does not emit it: an app MCP server emits it at run time (below).
+
+```yaml
+events:
+  - name: needs-outer
+    description: The inner loop is blocked and wants the outer agent to take over.
+    urgency: interrupt
+    payloadSchema:
+      type: object
+      required: [run, why]
+      properties:
+        run: { type: string }
+        why: { type: string }
+  - name: run-ended
+    description: A player run finished.
+```
+
+```ts
+interface AppEvent {
+  name:           string   // ^[a-z][a-z0-9._-]*$, unique within the app
+  description:    string   // non-empty
+  payloadSchema?: object   // a JSON Schema the event's `data` must satisfy
+  urgency?:       "fyi" | "next-turn" | "steer" | "interrupt"   // default "next-turn"
+}
+```
+
+The event's full name is `app:<appId>/<name>` ([AIP-37](/docs/aip-37), App
+events): that is the string a reaction ([AIP-71](/docs/aip-71)), an
+[AIP-15](/docs/aip-15) `suspend` step (`resume.on`) or an [AIP-41](/docs/aip-41)
+`schedule.kind: event` routine uses. `urgency` is the AIP-46 tier a delivery
+into a session's inbox uses by default (AIP-71 lets a binding lower it).
+
+**Loader rules.** `events`, when present, MUST be non-empty; every entry
+MUST have exactly the keys above; `name` MUST match the pattern and be
+unique in the array; `description` MUST be non-empty; `payloadSchema`, when
+present, MUST be a JSON object that is a valid JSON Schema. `defineApp` and
+the loader MUST refuse a definition that violates any of these. Validating
+`events` performs no I/O.
+
+#### Host behaviour
+
+1. **Registered at install.** A host registers an app's declared events
+   when it installs or applies the app, which is the registration AIP-71
+   requires of a namespaced event "before use", and removes them when the
+   app is uninstalled or unapplied. A reload replaces them as a set.
+2. **Who may emit.** An event can be emitted only by an MCP server the app
+   imports (a server named by an `imported:<alias>/<tool>` id of the app, or
+   recorded by the host as imported for the app), using the upstream
+   direction of [AIP-76](/docs/aip-76) (Upstream events from an imported
+   server). A host MUST keep such a server connected while the app is
+   installed when the app declares events, since a notification cannot reach
+   a connection the host has not opened.
+3. **What the host accepts.** For each event received the host MUST: accept
+   only a `name` the importing app declared (anything else is dropped and
+   logged, never routed); drop an event whose `data` does not satisfy
+   `payloadSchema`; drop an `eventId` it has already routed for the same app
+   (at-least-once upstream, at-most-once routing); drop an envelope over
+   256 KiB; and bound the rate per app and per event, dropping the excess
+   (a dropped event is counted, not queued).
+4. **Routing.** An accepted event is published on the host's event bus as
+   `app:<appId>/<name>` with `{ appId, name, eventId, timestamp, data,
+   urgency }`, and from there reaches every consumer of that name: AIP-71
+   bindings, AIP-15 `suspend` waits, AIP-41 event routines.
+5. **No authority.** Emitting an event grants the app nothing: it does not
+   start an agent, call a tool or change a policy. What reacts to it does so
+   under its own authorization (AIP-38).
+6. **A host that does not route app events** MUST still accept and
+   validate the `events` block at load and treat events as never fired.
+
+#### Schema note
+
+`APP.schema.json` declares `events` as a non-empty array of strict
+objects. Name uniqueness across the array is the loader's rule, as for
+`services`; `payloadSchema` is checked as an object by the schema and as a
+JSON Schema by the loader.
 
 ### Exposed tools and resources
 
@@ -2848,6 +2931,13 @@ read a token would hand a compromised page the credentials setup exists
 to protect.
 
 ## Backward compatibility
+
+**App events amendment (2026-12-02).** Purely additive: `events` is a new
+OPTIONAL frontmatter field and an `APP.md` without it is unaffected. A
+host built against the earlier closed schema rejects an `APP.md` that
+carries `events` rather than ignoring it, the intended fail-safe: an app
+whose coach reacts to its own events must not be installed by a host that
+would never fire them. The `schema: app/v1` string is unchanged.
 
 **Data plan amendment (2026-12-01).** Schema-side additive: the `data`
 block's new keys (`dictionary`, `config`, `seed`, `enforce`) are all

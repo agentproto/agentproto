@@ -182,6 +182,18 @@ only registers the names.
 |---|---|
 | `manual` | Explicit trigger only (operator action, scheduled job, API call). NEVER fires automatically. |
 
+#### App events (added 2026-12-02, per AIP-53)
+
+An installed app ([AIP-53](/docs/aip-53)) declares events of its own
+(`events:` in `APP.md`). They live in the `app` namespace, spelled
+`app:<appId>/<name>`, where `<appId>` is the app's id and `<name>` the name
+it declared. They are namespaced events in the sense of the conformance rules below,
+with these additions: the name is registered by the host when the app is
+installed (so an AIP-71 reaction may name it), it is routed only after the
+host validated it against the app's declaration, and its occurrence id is
+the `eventId` the emitting server gave it. No standard event name has the
+`app:` prefix, and the prefix is not available to any other namespace.
+
 ### Aliases
 
 These shorthand names alias to standard events for ergonomics:
@@ -228,6 +240,10 @@ sync:
 4. **Namespaced events (`<host>:<event>`) are non-portable.**
    Configs using namespaced events declare an explicit host
    dependency.
+
+   An app event, `app:<appId>/<name>`, is namespaced in this sense and
+   additionally depends on the declaring app being installed; a config
+   that names one whose app is absent skips it as rule 2 says.
 
 ## Backward compatibility
 
