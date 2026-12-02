@@ -6,6 +6,7 @@ author: Jeremy André <jeremy@agentik.net>
 status: Draft
 type: Core
 created: 2026-10-23
+updated: 2026-12-02
 requires: [37, 38, 39, 41, 42, 45, 60]
 layer: primitives
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/runtime
@@ -115,6 +116,54 @@ AIP-41 `schedule.kind: event` is the routine form of the same event-to-target
 relationship. Implementations MUST use the same resolver and execution rules
 for both surfaces rather than creating two reaction engines.
 
+#### App events and app-bundled agents (2026-12-02 amendment)
+
+An installed app ([AIP-53](/docs/aip-53)) declares events of its own
+(`events:` in `APP.md`, named `app:<appId>/<name>`, see AIP-37). Such an
+event is a hook event for the purposes of this section, and the host
+registers it when the app is installed, which satisfies the "registered by
+that host before use" rule above. The rules for reacting to it:
+
+1. **Declared names only.** A binding MAY name an app event only if an
+   installed app declares it. A binding on an app event nobody declares
+   (the app is not installed, or never declared that name) is unsupported
+   (Conformance 6): it does not run, it is reported, and it becomes active
+   when the app declares the event.
+2. **The `on:` map of an app-bundled agent.** The AIP-42 `on:` shorthand
+   also works in an `AGENT.md` that an installed app bundles (`agents:` of
+   `APP.md`), not only in a workspace agent. The key is the full event name
+   (`"app:@acme/app/needs-attention"`); standard AIP-37 events work as
+   before. The host scans bundled agents of every installed app from the
+   paths the app registry holds.
+3. **Lifecycle.** An app's bindings are registered when the app is
+   installed or applied and removed when it is uninstalled or unapplied,
+   exactly as its routines and agents are. A reload of the registry
+   replaces them as a set.
+4. **A new binding source.** An app-bundled agent is a binding source in the
+   sense of "Several binding sources", and its binding ids are
+   `app/<appId>/<agentId>/<index>`, which no other source uses. Nothing
+   about it suppresses or overrides a workspace binding of the same event.
+5. **The occurrence.** The occurrence id is the event's `eventId`, which the
+   app event envelope carries and which the host already uses to drop
+   duplicates. An app event has no session, so the key's session segment is
+   the literal `host`. A `/` is not allowed in the event segment of the
+   key (section 5), so for an app event the `/` of its name is written
+   `%2F` there (and a literal `%` as `%25`): the key for
+   `app:@acme/app/needs-attention` is
+   `host/app:@acme%2Fapp%2Fneeds-attention/<eventId>/<binding-id>`.
+6. **Delivery.** The target action receives the event's name, `eventId`,
+   timestamp and `data` as its input. When the reaction's target is a
+   session (the bound agent's, or a session an action names), the delivery
+   is a message into that session's inbox at the **urgency** the event was
+   declared with (`fyi`, `next-turn`, `steer` or `interrupt`, the AIP-46
+   tiers; an event that declares none is delivered as `next-turn`). A
+   binding MAY lower the urgency, never raise it. A target session that is
+   not live is not a failure of the event: section 6 applies (best effort,
+   no replay of an unknown outcome).
+7. **Authorization.** The host applies AIP-38 policy to the target action as
+   for any binding. That an app declared an event never authorizes a
+   reaction by itself, and an app can only emit the events it declared.
+
 ### 3. Native hook projection capability
 
 An AIP-45 harness MAY declare native hook support under
@@ -198,7 +247,8 @@ event. Absence is not support.
 #### Several binding sources
 
 A binding can come from several sources: the daemon configuration, a
-workspace file, an agent manifest (the AIP-42 `on:` shorthand), an AIP-41
+workspace file, an agent manifest (the AIP-42 `on:` shorthand, of a
+workspace agent or of an agent bundled by an installed app), an AIP-41
 routine, or a native projection the host writes. AIP-71 defines no
 precedence between these sources.
 
@@ -337,7 +387,11 @@ An implementation conforms to AIP-71 when it:
 5. preserves harness trust boundaries and authenticates native callbacks as
    section 8 requires;
 6. treats missing events as unsupported, not successful execution;
-7. keeps Sentinel's durable watch contract separate.
+7. keeps Sentinel's durable watch contract separate;
+8. accepts reactions on app events and the `on:` map of app-bundled agents
+   as "App events and app-bundled agents" states: declared names only,
+   `app/<appId>/<agentId>/<index>` binding ids, the `eventId` as occurrence
+   id, delivery at the event's urgency.
 
 ## Rationale
 
