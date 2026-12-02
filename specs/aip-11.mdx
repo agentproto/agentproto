@@ -5,6 +5,7 @@ aip: 11
 status: Review
 type: Schema
 created: 2026-04-27
+updated: 2026-12-02
 author: Jeremy André <jeremy@agentik.net>
 requires: [1, 2]
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/lesson
@@ -131,7 +132,8 @@ or workflow execution) into the lesson bank:
    extracting new ones — to update `success_count` / `failure_count`
    on lessons whose triggers fired and whose advice was followed.
 2. The runtime MUST run an LLM-as-judge step over `R`'s trajectory and
-   outcome to propose 0..N candidate lessons.
+   outcome to propose 0..N candidate lessons, except for a lesson born
+   by the measured path below.
 3. Candidates MUST be *deduplicated* against existing lessons by slug
    similarity and trigger overlap. A duplicate updates the existing
    lesson (incrementing counts, appending evidence) rather than
@@ -141,6 +143,48 @@ or workflow execution) into the lesson bank:
 5. A lesson MUST be derivable from a single failure (`outcome:
    failure`, `success_count: 0`) — failure-only lessons are
    first-class.
+
+#### Measured distill (2026-12-02 amendment)
+
+Step 2 above is the **judged** path. A runtime MAY also take a second,
+**measured** path, for a lesson whose evidence is a count of resolved runs
+and whose claim is a rate, not an interpretation (an explorer that got out
+of a game zone in 3 runs out of 4 with one tactic). It needs no LLM judge,
+because the facts are the counts, not a reading of a trajectory. The
+following rules replace steps 2 and 4 for such a lesson, and every other
+rule of this contract (deduplication, supersession, counts computed by the
+runtime) still applies:
+
+1. **Resolved outcomes only.** Each counted run MUST have a recorded
+   outcome that the runtime itself observed (a run record, a game result, a
+   test verdict), never one the author declares. `success_count` and
+   `failure_count` are the counted successes and failures of those runs,
+   written by the runtime (see Confidence laundering).
+2. **Evidence.** The lesson MUST carry one `evidence` entry of `kind: run`
+   per counted run, or one entry for the batch whose `ref` resolves to a
+   record listing them; the `note` states the count (`3 of 4 runs`).
+3. **Unpromoted at birth.** A measured lesson MUST enter with `confidence`
+   no higher than 0.5 and `outcome: mixed`, whatever the counts. It is
+   retrieved like any lesson of that confidence (a candidate, not
+   settled guidance).
+4. **A gate raises it, nothing else does.** Its `confidence` MAY be
+   raised above 0.5, and its `outcome` set to `success` or `failure`, only
+   by a **declared gate**: a condition the runtime or the operator fixed
+   before the measurement (a minimum number of runs, a minimum success
+   rate, a comparison with a control, or the approval of an authenticated
+   person under AIP-7) that the counted outcomes then meet or fail. The
+   lesson records the gate in a new `evidence` entry (the runs or the
+   approval that satisfied it). Counts accumulating on their own, more
+   sightings, or the lesson being retrieved, never raise it.
+5. **Not a bypass.** A runtime MUST NOT label an interpreted lesson
+   (one that came from reading a trajectory) as measured to skip the judge.
+   When a lesson mixes both (a counted rate plus an explanation written by
+   a model), the explanation goes through the judged path of step 2.
+
+Test vector: [Example 8](https://github.com/agentproto/agentproto/tree/main/specs/resources/aip-11/draft/EXAMPLES.md)
+in the resources. A conforming runtime accepts it as written, and rejects
+the same document with `confidence: 0.8` and no gate evidence as a measured
+lesson.
 
 ### Retrieve contract
 
