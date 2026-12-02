@@ -387,6 +387,47 @@ Each of these edits makes the loader refuse the manifest:
 - keeping `resources` but removing the `imported:` entry from `tools`;
 - adding `ui://browser/screenshot` a second time to `resources`.
 
+## 7b. Shipping a routine with the app
+
+An app that brings a nightly routine for one of its own workflows. See [App
+routines](../../../aip-53.mdx#app-routines-routines).
+
+```md
+---
+schema: app/v1
+id: '@acme/batch-runner'
+name: Batch runner
+version: 0.1.0
+agents: []
+ui:
+  path: .agentproto/ui/index.html
+routines:
+  - id: nightly
+    path: .agentproto/routines/nightly/ROUTINE.md
+---
+
+Batch runner.
+```
+
+`.agentproto/routines/nightly/ROUTINE.md` has `id: nightly`, a cron schedule
+and `target: { workflow: { ref: nightly-report } }`, where `nightly-report` is
+the id of a workflow the app bundles.
+
+What a conforming host does:
+
+- At install, registers `@acme/batch-runner/nightly` disabled, whatever the
+  file's `enabled` says, and reports it.
+- Resolves the bare `ref` `nightly-report` to the app's own workflow. A `ref`
+  to an id the app does not bundle fails that registration with
+  `routine_ref_unresolvable`.
+- Leaves the workspace's `.routines/` untouched when it refreshes or removes
+  the app's routines, and the reverse.
+- Removes the routine when the app is uninstalled.
+
+Each of these edits makes the loader refuse the manifest: an empty `routines`
+array, a `path` of `../ROUTINE.md` or one that does not end in `ROUTINE.md`,
+two entries with id `nightly`, and a key other than `id` and `path`.
+
 ## 8. A consumer that requires Webpilot's tools
 
 A job-hunting app whose agents drive the user's browser through Webpilot. It

@@ -204,6 +204,7 @@ interface AppDefinition {
   events?:       AppEvent[]                            // domain events the app announces, see "App events"
   exposes?:      AppExposes                            // agents, workflows, MCP tools and ui:// views offered outside the app, see "Exposed tools and resources"
   boundaries?:   AppBoundaries                         // filesystem zones of the sessions the app spawns, see "Session boundaries"
+  routines?:     AppRoutine[]                          // scheduled and event-driven routines the app brings, see "App routines"
   externalReadRoots?: string[]                         // host dirs outside the app dir, absolute or ~-relative, read-only
 }
 
@@ -1545,6 +1546,69 @@ computed name, a computed name over 64 characters, a duplicate `id`, a
 prefix or an `id` that collides with a host's own tool names, and a
 description whose length differs between UTF-16 code units and code
 points. The loader is the authority on all of them (conformance rule 12).
+
+### App routines (`routines[]`)
+
+`routines` is OPTIONAL. When present it declares the
+[AIP-41](/docs/aip-41) ROUTINEs the app brings with it: a nightly run of
+one of its workflows, a reaction to one of its events. Until now a ROUTINE
+lived only in a workspace's `.routines/`; an app that needed a schedule had
+to ask the person to create it by hand.
+
+```yaml
+routines:
+  - id: nightly
+    path: .agentproto/routines/nightly/ROUTINE.md
+```
+
+```ts
+interface AppRoutine {
+  id:   string   // ^[a-z][a-z0-9-]*$, unique within the app
+  path: string   // relative to the app dir, no `..` segment, a ROUTINE.md file
+}
+```
+
+**Loader rules.** `routines`, when present, MUST be non-empty; every entry
+MUST have exactly `id` and `path`; `id` MUST match the pattern and be unique
+within the array; `path` MUST be relative, MUST NOT contain a `..` segment
+and MUST end in `ROUTINE.md`. `defineApp` and the loader MUST refuse a
+definition that violates any of these. Validating `routines` performs no I/O
+(AIP-41 rule 9): the ROUTINE file is read only when the host registers it.
+
+#### Host behaviour
+
+1. **Registered at install, disabled.** When a host installs or applies the
+   app it reads each routine file and registers the routine under the owner
+   `<appId>`, its host-wide id being `<appId>/<id>`. It is registered with
+   `enabled: false` whatever the file says: a person turns on a schedule
+   that was not theirs, and the host reports the app's routines (and how to
+   enable them) at install. The file's own `id` MUST equal the entry's `id`.
+2. **Owner-scoped.** A routine belongs to its owner (the workspace, or an
+   app). Registering, refreshing or removing the routines of one owner MUST
+   NOT remove, disable or change the routines of another owner. In
+   particular a host that prunes routines it no longer finds MUST prune per
+   owner, never against the union of everything it knows.
+3. **Removed with the app.** Uninstalling the app removes its routines;
+   unapplying it from a workspace removes the routines it registered there.
+   A routine's past runs stay in the history (AIP-41 `history`), labelled
+   with the owner.
+4. **Targets.** Any AIP-41 target works. A `workflow` target whose `ref` is
+   a bare workflow id resolves to a workflow the app bundles (`workflows`),
+   as AIP-41 "Target resolution" states; an id the app does not bundle makes
+   the registration fail, naming the routine, and registers nothing else
+   from that app's file. A routine MAY NOT name a workflow of another app.
+5. **Identity and authorization.** AIP-41 rule 4 (identity authorization at
+   registration) applies as for any routine; a routine that would fail at
+   fire time refuses to register, and the failure is reported at install
+   without failing the install itself.
+6. **A host that does not run routines** MUST still accept and validate the
+   `routines` block at load and treat the routines as never registered.
+
+#### Schema note
+
+`APP.schema.json` declares `routines` as a non-empty array of strict
+`{id, path}` objects, with the `path` pattern. Id uniqueness is the
+loader's rule, as for `services`.
 
 ### Requirements (`requires`)
 
@@ -2995,6 +3059,15 @@ class. A host built against the earlier closed schema rejects an `APP.md`
 that carries `exposes` rather than ignoring it, which is the intended
 fail-safe: an app that publishes tools must not be installed by a host that
 would drop the access classes. The `schema: app/v1` string is unchanged.
+
+**App routines amendment (2026-12-02).** Purely additive: `routines` is a
+new OPTIONAL frontmatter field and an `APP.md` without it is unaffected. A
+host built against the earlier closed schema rejects an `APP.md` that
+carries `routines` rather than ignoring it, the intended fail-safe: an app
+that relies on a nightly run must not be installed by a host that would
+silently never schedule it. Routines are always registered disabled, so
+installing an app never starts a schedule by itself. The `schema: app/v1`
+string is unchanged.
 
 **`services[].activation` amendment (2026-11-03).** Purely additive:
 `activation` is a new OPTIONAL key of a service entry, and a service
