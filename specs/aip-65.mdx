@@ -473,6 +473,56 @@ stored by default; `record: { keepInput: "metadata" | "full" }` stores a
 projection, redacted at least as strictly as the strictest projection the
 ladder uses.
 
+#### Sampled records
+
+**The 2026-12-02 sampling amendment.** A host that decides at a high rate
+(a host-side loop that decides several times a second: 12,000 lines an hour from one
+question) cannot afford one line per decision. A manifest MAY set
+`record: { sample: <rate> }`, a number from 0 to 1, default 1 (every
+decision is recorded, the behaviour before this amendment). The rules:
+
+1. **The draw.** For each decision the host draws once, uniformly and
+   independently of the decision's content and outcome, whether it is in
+   the sample (probability `rate`). A deterministic function of
+   `decisionId` (a hash mod) is a valid draw, since the id does not depend
+   on the outcome; a draw that looks at the result, the confidence or the
+   rung is not.
+2. **Forced records.** A decision that is not drawn is still recorded when
+   any of these holds:
+   - `fallback`: `decidedBy` is `fallback`, or `status` is `undecided` or
+     `pending`;
+   - `disagreement`: two answered rungs picked different results (a
+     `verify` rung that replaced the decision, an audit or shadow rung
+     that differs, or a below-threshold pick that differs from the final
+     result);
+   - `rule-fired`: a rung of kind `rules` answered, that is a rule
+     matched.
+
+   A forced line states why in `sampling.forced`, the list of the reasons
+   above that hold.
+3. **The record line.** Every line written under a `sample` below 1 also
+   carries `sampling: { rate: number, drawn: boolean, forced?: string[] }`.
+   A line with `drawn: true` is a member of the uniform sample; a line with
+   `drawn: false` exists only because it was forced.
+4. **Metrics.** The rules of this section hold unchanged, on the drawn
+   lines only. Forced lines with `drawn: false` are a biased selection (the
+   rare and the hard cases, as with escalated traffic in Audits) and MUST
+   NOT enter calibration or accuracy metrics; they MAY be reported
+   separately, and rates computed from drawn lines are scaled by
+   `1 / rate`. The escalation rate and the fallback rate are computed on
+   drawn lines too.
+5. **What is kept with the line.** A shadow line, a trace of an audit and a
+   `Decision`'s `rungs` are written exactly when the decision's own line is
+   written, never alone. A label (`agentproto.decision.label/v1`) names a
+   `decisionId`; a label whose decision was not recorded has nothing to
+   attach to, and the host MAY drop it or report it as orphaned, but MUST
+   NOT invent the decision line.
+6. **Volume.** A host SHOULD keep a counter of decisions taken and of lines
+   written per `(spec.id, spec.version)`, so the true volume stays known
+   when most decisions leave no line.
+7. `record.sample` bounds only the decision log. It does not change which
+   rungs run, the answer, the cache or the budget.
+
 **Labels** are ground truth attached later, one
 `agentproto.decision.label/v1` line each:
 
@@ -531,7 +581,7 @@ frontmatter. The body is free documentation.
 | `audit` | `{ rate: number, rung: string }` | no | |
 | `budget` | `{ maxLatencyMs?: number, maxUsd?: number }` | no | |
 | `cache` | `{ ttlMs: number }` | no | |
-| `record` | `{ keepInput?: "none" \| "metadata" \| "full" }` | no | |
+| `record` | `{ keepInput?: "none" \| "metadata" \| "full", sample?: number }` | no | `sample` is the fraction of decisions recorded from 0 to 1, default 1; fallbacks, disagreements and fired rules are always recorded (§8, Sampled records). |
 
 Validation rules (load errors):
 
@@ -547,6 +597,8 @@ Validation rules (load errors):
 - Every judge id MUST exist in the registry; every `role:` MUST resolve
   to an `llm` judge.
 - A ladder whose every `decide` rung lacks the question's form is a load
+  error.
+- `record.sample` outside the range from 0 to 1, or not a number, is a load
   error.
 - Unknown fields are a load error.
 
