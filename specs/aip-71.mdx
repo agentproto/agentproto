@@ -141,8 +141,14 @@ that host before use" rule above. The rules for reacting to it:
    replaces them as a set.
 4. **A new binding source.** An app-bundled agent is a binding source in the
    sense of "Several binding sources", and its binding ids are
-   `app/<appId>/<agentId>/<index>`, which no other source uses. Nothing
-   about it suppresses or overrides a workspace binding of the same event.
+   `app/<appId>/<agentId>/<event>/<index>`, which no other source uses.
+   `<event>` is the full event name as written in the `on:` map (it contains
+   `/`, which a binding id MAY, see section 5), and `<index>` is the position
+   among that agent's bindings for that event. An unrelated `on:` edit MUST NOT
+   change a binding's id, because the id is part of the receipt key and a
+   changed id would deliver a handled event again. Every `/`-separated part is
+   non-empty, so the id satisfies section 5. Nothing about it suppresses or
+   overrides a workspace binding of the same event.
 5. **The occurrence.** The occurrence id is the event's `eventId`, which the
    app event envelope carries and which the host already uses to drop
    duplicates. An app event has no session, so the key's session segment is
@@ -390,7 +396,7 @@ An implementation conforms to AIP-71 when it:
 7. keeps Sentinel's durable watch contract separate;
 8. accepts reactions on app events and the `on:` map of app-bundled agents
    as "App events and app-bundled agents" states: declared names only,
-   `app/<appId>/<agentId>/<index>` binding ids, the `eventId` as occurrence
+   `app/<appId>/<agentId>/<event>/<index>` binding ids, the `eventId` as occurrence
    id, delivery at the event's urgency.
 
 ## Rationale
