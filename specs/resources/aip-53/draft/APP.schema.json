@@ -581,6 +581,12 @@
           "type": "string",
           "minLength": 1,
           "description": "Name of the input argument that carries an approval reference. Only for `access: approve`; a shape hint, not a guarantee."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "description": "Per-call timeout (without progress) for an `imported:` id, in milliseconds. Not allowed on a bundled id. Wins over the import's `callTimeoutMs`. See the AIP-53 section `Call timeout`."
         }
       },
       "allOf": [
@@ -591,6 +597,10 @@
         {
           "if": { "properties": { "id": { "pattern": "^imported:" } } },
           "then": { "required": ["mcpName"], "properties": { "access": { "const": "read" } } }
+        },
+        {
+          "if": { "required": ["timeoutMs"] },
+          "then": { "properties": { "id": { "pattern": "^imported:" } } }
         }
       ]
     },
