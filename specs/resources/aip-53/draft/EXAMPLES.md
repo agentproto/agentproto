@@ -293,6 +293,7 @@ exposes:
       access: read
       mcpName: screenshot
       description: Capture the current page of a browser instance and show it in a widget.
+      timeoutMs: 120000            # per-call timeout without progress; wins over the import's callTimeoutMs
       inputSchema:
         type: object
         properties:
@@ -311,6 +312,9 @@ under the alias `browser`.
 
 What a conforming host does:
 
+- Waits up to 120 seconds without a sign of life for a `webpilot_screenshot`
+  call (its entry's `timeoutMs`), restarted by progress notifications; the
+  other tools use the import's `callTimeoutMs` or the host default.
 - Registers three tools on its MCP gateway: `webpilot_status`,
   `webpilot_overview` and `webpilot_screenshot`. The leading `webpilot.` of the
   two bundled ids is the prefix, so it is dropped before `webpilot_` is added;
@@ -335,6 +339,7 @@ Each of these edits makes the loader refuse the manifest:
 - dropping `prefix` while `tools` is non-empty;
 - dropping `mcpName` from the imported entry, or setting its `access` to
   `write` (an imported id is `read` only);
+- setting `timeoutMs` on a bundled id, or outside 1000 to 3600000;
 - renaming a tool `id` to `approval.decide`;
 - declaring `webpilot.overview` as `read` when its `TOOL.md` carries a
   `mutator` tag;
