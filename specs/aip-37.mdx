@@ -170,6 +170,19 @@ only registers the names.
 | `step.failed` | A step fails its outcome contract. |
 | `step.spend` | A step reports spend. |
 
+#### Ingress lifecycle (added 2026-12-02, per AIP-60 and AIP-73)
+
+A push ingress (the public address a daemon owns to receive webhooks)
+changes health over time. These names are registered so that alerts and
+`lifecycle.*`-style consumers share one vocabulary. [AIP-60](/docs/aip-60)
+is normative for when each fires.
+
+| Event | Fires when |
+|---|---|
+| `ingress.degraded` | A feed leaves `healthy` for `degraded`: the push path is suspected broken and the fallback is active. |
+| `ingress.recovered` | A feed returns to `healthy` after catch-up: ownership proven, checks clean, fallback stopped. |
+| `ingress.ownership_lost` | The daemon learns, with certainty (for instance from `connectors()`, [AIP-73](/docs/aip-73)), that it no longer exclusively owns the ingress hostname. |
+
 #### Idle hooks
 
 | Event | Fires when |
@@ -253,6 +266,7 @@ payloads, which this AIP does not specify.
 - [AIP-26 CODE.md](/docs/aip-26) — `identity.refresh_on` consumes events
 - [AIP-71 action hooks](/docs/aip-71) — portable hook paths and native harness projections
 - [AIP-58 RUN](/docs/aip-58) — registers the `run.*` / `step.*` names
+- [AIP-60 SENTINEL](/docs/aip-60) — fires the `ingress.*` names
 
 ### Sandbox box lifecycle (added 2026-10-18, per AIP-36 v1.2)
 

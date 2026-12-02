@@ -299,6 +299,13 @@ read one **journal**, and neither is a new source of events.
    it (a cursor presented by another principal is forbidden), and
    interchangeable between pull and push: a pull cursor resumes a push
    read and the reverse.
+   A catch-up (a redelivery, or a snapshot diff after an outage) feeds the
+   journal like any other source, and the entries it adds carry
+   `replayed: true`. They are deduplicated on the same natural key as live
+   entries and never reopen a closed session. The feed that produces them
+   (shared subscription, health, fallback) is defined in
+   [AIP-60](/docs/aip-60), which refers to this journal, lease and gap
+   rather than redefining them.
 5. **`truncated`**: a read that starts later than the cursor it was given
    (retention, `maxAgeMs`, a gap, a replaced journal) says
    `truncated: true` and returns what remains; it is never an error.
