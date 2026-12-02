@@ -174,6 +174,52 @@ Free prose below: who writes which entry, the shape of the values,
 whatever the app's authors need to know. Uncontrolled.
 ```
 
+## 5b. Declaring app events
+
+An app whose imported MCP server announces that a long-running task needs
+attention, and that a run ended. See [App
+events](../../../aip-53.mdx#app-events-events).
+
+```md
+---
+schema: app/v1
+id: '@acme/batch-runner'
+name: Batch runner
+version: 0.1.0
+agents: []
+ui:
+  path: .agentproto/ui/index.html
+events:
+  - name: needs-attention
+    description: A long-running task is blocked and wants a person or another agent to take over.
+    urgency: interrupt
+    payloadSchema:
+      type: object
+      required: [run, why]
+      properties:
+        run: { type: string }
+        why: { type: string }
+  - name: run-ended
+    description: A run finished.
+---
+
+Batch runner.
+```
+
+What a conforming host does:
+
+- Registers `app:@acme/batch-runner/needs-attention` and
+  `app:@acme/batch-runner/run-ended` when it installs the app.
+- Routes a `notifications/events/event` from the app's imported server only
+  when its `name` is `needs-attention` or `run-ended`, its `data` satisfies
+  that event's `payloadSchema`, and its `eventId` is new.
+- Drops an event named `other`, an event whose `data` lacks `why`, and a
+  replayed `eventId`.
+
+Each of these edits makes the loader refuse the manifest: an empty `events`
+array, a `name` of `Needs-Attention`, two entries named `run-ended`, and a key
+other than `name`, `description`, `payloadSchema` and `urgency`.
+
 ## 6. Setup steps: an example app (Muse)
 
 An app that needs a model login, a Telegram bot paired to the user, and a
