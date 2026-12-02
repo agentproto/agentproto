@@ -273,9 +273,22 @@ stored there, including daemon UI loaded under a worker's scope (§5.8).
 ### 5. Service-worker proxy
 
 5.1. **Scope.** The pair page MUST register one service worker per pairing,
-scoped to `/d/<fingerprint>/`. The worker MUST answer only requests under its
-scope. It forwards the path that follows the scope prefix (with its query) to
-the daemon.
+scoped to `/d/<fingerprint>/`. It forwards the path that follows the scope
+prefix (with its query) to the daemon.
+
+On the daemon's own origin (§5.8) the worker SHOULD also answer same-origin
+requests OUTSIDE its scope by forwarding them to the daemon verbatim: the
+daemon's own routes live at the root (`/inbound/:slug`, `/api/*`, `/mcp`),
+and a page the worker controls addresses them exactly as it does on a direct
+origin, any method and body included — otherwise a root-absolute
+`fetch("/api/…")` from a paired page falls through to the pair page's server,
+which hosts none of the daemon and can only reject it. The pair page's own
+surface (the worker script, the offer and status pages, the bundle's hashed
+assets and metadata) MUST stay excluded and network-served, and on a shared
+origin (a preview host, which holds several pairings' credentials, §5.8) the
+worker MUST still answer only requests under its scope. WebSocket upgrades
+are never forwarded: the tunnel's request frames are HTTP, and a service
+worker cannot answer an upgrade.
 
 5.2. **Origin of UI code.** Any daemon-served UI (for example the Control
 Center) MUST be loaded through the tunnel from the daemon, under the worker's
