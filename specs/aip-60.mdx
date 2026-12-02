@@ -408,10 +408,10 @@ GitHub then calls `POST /inbound/sentinel-<hookKey>` and the provider's
   holders), and tolerates a missing public URL by returning the handle
   unchanged: a named tunnel autostarts after the sentinel runtime, and
   throwing would mark every webhook sentinel `error` before the tunnel
-  is up. `attach` itself runs only at boot. Once the sentinel is under a
-  feed, the feed re-points the hook later on its own when the address it
-  owns changes (§Hook ownership and ingress signatures); with no feed,
-  restarting the daemon (or re-creating the sentinel) is the remedy.
+  is up. Without a feed, `attach` runs only at boot, and restarting the
+  daemon (or re-creating the sentinel) is the remedy. Under a feed, the
+  feed calls `attach` again to re-point the hook when the address it
+  owns changes (§Hook ownership and ingress signatures).
 - **Inbound verification.** The GitHub HMAC signature is verified
   against the hook store's secret; `ping` deliveries are acknowledged
   with no events; an unsupported event type is acknowledged and dropped,
