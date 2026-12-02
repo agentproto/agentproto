@@ -383,8 +383,7 @@ What a conforming host does:
 Each of these edits makes the loader refuse the manifest:
 
 - dropping `prefix` while `tools` is non-empty;
-- dropping `mcpName` from the imported entry, or setting its `access` to
-  `write` (an imported id is `read` only);
+- dropping `mcpName` from the imported entry;
 - setting `timeoutMs` on a bundled id, or outside 1000 to 3600000;
 - renaming a tool `id` to `approval.decide`;
 - declaring `webpilot.overview` as `read` when its `TOOL.md` carries a
