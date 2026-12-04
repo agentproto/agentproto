@@ -138,11 +138,11 @@ subscribe params: {
   arguments: object,                  // validated against inputSchema
   delivery: { mode: "webhook", url: string, secret: string },
   ttlMs?: number | null,             // omitted → default 7d; null → no expiry
-  cursor?: string | null,            // a cursor from a pull read (§Pull and push reads)
+  cursor?: string | null,            // a cursor from any mode (§Webhook cursor and replay)
   maxAgeMs?: number
 }
 subscribe result: { id: "sub_<hex32>", refreshBefore: string | null,
-                    cursor: null, truncated: boolean }
+                    cursor: string | null, truncated: boolean }
 ```
 
 1. **Secret** MUST be `whsec_` + standard base64 decoding to 24..64 bytes
@@ -170,12 +170,15 @@ subscribe result: { id: "sub_<hex32>", refreshBefore: string | null,
    sha256(secret), so a new secret always forces a fresh challenge.
 6. **Cursor on subscribe**: a submitted `cursor` is decoded exactly like a
    pull-read cursor (unreadable: invalid params `invalid_cursor`; issued to
-   another principal: forbidden `cursor_principal_mismatch`). Webhook
-   delivery never replays past events in v1, so a non-null cursor makes the
-   result carry `truncated: true` (on create and on refresh): the single
-   signal that delivery starts later than the position the client
-   supplied. Without a cursor, `truncated` is `false`. The result `cursor`
-   stays `null` (§Known deviations).
+   another principal: forbidden `cursor_principal_mismatch`). For an event
+   type served from a journal, the host replays after it and the result
+   `cursor` is the subscription's watermark (§Webhook cursor and replay);
+   `truncated: true` says delivery starts later than the position supplied
+   (a cursor from a journal that is gone, retention, `maxAgeMs`, a gap).
+   For an event type with no journal, delivery cannot replay: the result
+   `cursor` is `null`, and a non-null submitted cursor makes `truncated`
+   `true` (on create and on refresh). Without a cursor, `truncated` is
+   `false`.
 7. **Callback URL shape**: a `delivery.url` that is not an absolute
    `https:` URL is rejected as invalid params (`invalid_callback_url`)
    before any network call. Unsubscribe does not apply this check, so a
@@ -211,15 +214,16 @@ subscribe result: { id: "sub_<hex32>", refreshBefore: string | null,
 
 ```
 { "eventId": string, "name": string, "timestamp": string,
-  "data": object, "cursor": null }
+  "data": object, "cursor": string | null }
 ```
 
 1. Wire shape is upstream-verbatim: `eventId` (the `webhook-id` header
    carries it, so a receiver's dedup key is free), `name`, `timestamp`,
-   `data`, `cursor`. Webhook delivery is non-replayable in v1: `cursor` is
-   `null` in every delivered webhook envelope, and the `gap`/`terminated`
-   control envelopes are never sent over the webhook. Pull and push reads
-   (§Pull and push reads) carry real cursors.
+   `data`, `cursor`. For an event type served from a journal, `cursor` is the
+   subscription's watermark (§Webhook cursor and replay), in the same
+   format as the pull and push cursors; for any other event type it is
+   `null` in every envelope. The `gap`/`terminated` control envelopes are
+   never sent over the webhook.
 2. **256 KiB clamp**: if the serialized envelope exceeds 262 144 bytes,
    `data` is replaced by `{summary, subject}` and the envelope gains the
    extension field `truncated: true` (§Known deviations for why this is an
@@ -260,7 +264,10 @@ subscribe result: { id: "sub_<hex32>", refreshBefore: string | null,
 2. **Outbox**: the webhook fire path appends a durable row BEFORE
    dispatch:
    `{sentinelId, requestId, eventId, bodyBytes (utf-8 base64 of the exact
-   wire bytes), cursor: null, deliveryState, status: pending|delivered|dead}`.
+   wire bytes), cursor: string | null, seq?: number, deliveryState,
+   status: pending|delivered|dead}`. `cursor` is fixed when the row is
+   written, so every attempt signs the same bytes; `seq` is the event's
+   journal position, when it has one.
    `requestId` is deterministic over `(sentinelId, eventId)`, so a
    restart-redelivery is a receiver-side no-op on that key, while the
    wire `webhook-id` header stays the event's own id.
@@ -270,7 +277,8 @@ subscribe result: { id: "sub_<hex32>", refreshBefore: string | null,
    that crashed stays `pending` and the event un-acked; a restart
    re-dispatches by the stored exact bytes.
 4. **Ordering across events of one subscription is never assumed** (single
-   pending row at a time is not a guarantee); receivers dedup on
+   pending row at a time is not a guarantee, and a replayed row goes out
+   after the rows already queued); receivers dedup on
    `eventId`/`requestId`. Delivered rows are reaped after 24h; pending rows
    age out dead after 7 days.
 5. **Expiry stops delivery**: the startup/per-tick sweep flips an expired
@@ -323,6 +331,60 @@ read one **journal**, and neither is a new source of events.
    is answered before the first message, as an ordinary error. A client
    that goes away is the end of the read: the host releases the hold and
    writes nothing more.
+
+### Webhook cursor and replay
+
+An event type served from the journal (§Pull and push reads) binds each of
+its webhook subscriptions to that journal, so one cursor serves all three
+modes. The cursor a webhook delivery carries, and the one a subscribe
+answers, are the same format as a pull or push cursor: a cursor from any
+mode resumes any other mode.
+
+1. **Binding**: a subscribe (create or refresh) of a journaled event type
+   binds the subscription to the journal of its `(name, arguments)` key and
+   persists the binding (name, arguments, principal, watermark) beside the
+   journal, so it survives a restart. Unsubscribe removes the binding;
+   the journal stays. A binding whose subscription is gone is dropped at
+   start.
+2. **Journaling on delivery**: every event the webhook path matches is
+   appended to the journal before its outbox row is written. An event
+   already journaled (for instance by a pull watch) keeps its position
+   (dedup on `eventId`, item 1 of §Pull and push reads), so the pull, push
+   and webhook readers of a key see one entry per event. No pull watch is
+   needed for this.
+3. **Watermark**: the `cursor` of a delivered envelope, and of a subscribe
+   result, is a **watermark**, not the event's own position: a position
+   such that every journaled event of the subscription at or before it is
+   delivered (2xx), or was refused by the receiver with 410/413. A row that
+   is pending, or dead after its retries, holds the watermark behind its
+   own position. The watermark is monotonic and never ahead of an
+   unacknowledged delivery, so a receiver may persist the cursor of any
+   delivery it gets, in any arrival order, without skipping an event. It
+   is computed when the row is written (the row itself counted as pending)
+   and is fixed in the body from then on.
+4. **Replay**: a subscribe that submits a cursor replays the journal after
+   it, through the outbox, in journal order, each event under its original
+   `eventId` (a retry of the same event, so the receiver dedups on it). A
+   replay starts at the later of the submitted cursor and the stored
+   watermark. Above that point an event is sent again only when it has no
+   delivery row, or its row is dead after its retries; an event whose row
+   is pending, delivered, or refused by the receiver is left alone, so a
+   refresh with an older cursor is a no-op for a subscription that is
+   live. A new subscription starts at the submitted cursor (the position
+   the client holds); with no cursor it starts from now.
+5. **Bounds**: a replay is limited by `maxAgeMs`, by the journal's
+   retention, and by a per-subscribe ceiling (1000 events, ending with
+   `truncated: true` when more remain). A cursor from a journal that no
+   longer exists is not an error: nothing is replayed and the result says
+   `truncated: true`.
+6. **Replay does not drive the subscription's lifetime**: a replayed
+   delivery is history. It does not count toward, nor end, an `until`
+   condition of the subscription (a terminal subject, an event count); only
+   events the host matched live do.
+7. **No journal**: an event type that is not served from the journal
+   (`replayable` false) keeps `cursor: null` in every delivery and result,
+   as before; a host SHOULD be consistent, so a type that ever returns a
+   non-null cursor always does.
 
 ### Unsubscribe
 
@@ -527,11 +589,15 @@ The transport surfaces adapter errors verbatim (code + data). `-32015` and
    and fail. The 2026-07-28 era of `/mcp` is selected per request
    ([AIP-77](/docs/aip-77) routing: the `MCP-Protocol-Version` header or the
    body `_meta` protocol version), and that era serves `server/discover`.
-5. **Webhook `cursor` is always `null`** (envelope and subscribe result),
-   and a webhook subscription never replays past events: a supplied cursor
-   only yields `truncated: true`. The MCP Events extension asks a type that
-   ever returns a non-null cursor to always do so; pull and push reads do,
-   webhook does not yet.
+5. **Webhook cursor limits** (the gap "webhook has no cursor and no replay"
+   is closed, §Webhook cursor and replay). What remains: the watermark
+   moves only when a delivery reaches a terminal state, so during a quiet
+   period the cursor of a refresh does not advance past the last delivery
+   (the extension asks it to advance); the `gap` control envelope is never
+   POSTed (a gap shows as `truncated: true` on the next subscribe); and a
+   refresh with a cursor does not resend an event already delivered, so an
+   event the receiver acknowledged and then lost is recovered only by a new
+   subscription (or after its row is reaped, 24 h) with an older cursor.
 6. **Unsubscribe is idempotent**: an unsubscribe with no matching
    subscription returns `{}`, not `-32023` NotFound. The extension lists
    NotFound for this case without a MUST and calls unsubscribe an eager
@@ -635,7 +701,8 @@ cited files are unchanged from that commit to `3eb5bd1bd`.
 | `events/stream` answered before the in-process bridge; SSE writer | `packages/runtime/src/mcp-modern/index.ts:358` (branch before `openBridge`), `:204-210` (`listChanged` withdrawn from `server/discover`); `packages/runtime/src/mcp-modern/validate.ts:59` (`Accept`), `:169-171` (`Mcp-Name`); `packages/runtime/src/http-server.ts:3110` (`writeModernResponse`), `:3133` (one `data:` frame per message), `:6661` (final frame on shutdown) |
 | Allowlist on the public origin | `packages/runtime/src/mcp-events-surface.ts:21` (`isSubscriptionPermitted`), `:42`, `:50` (subscribe, poll), `:63` (`guardEventsStream`) |
 | Switches | `packages/runtime/src/mcp-config.ts:17-18` (`mcp.eventsExtension`, `mcp.eventsStream`, both default on) |
-| Tests | `packages/runtime/src/__tests__/mcp-events-poll.test.ts`, `mcp-events-codes.test.ts`, `mcp-events-stream.test.ts`, `mcp-events-stream-http.test.ts`, `mcp-events-surface.test.ts`, `mcp-modern-contract-live.test.ts`; fixtures `__tests__/fixtures/mcp-2026-07-28/events-*.json` (copied from the extension text) |
+| Webhook cursor and replay | `packages/runtime/src/mcp-events/webhook-cursor.ts:80` (`createWebhookCursors`), `:102` (`watermarkOf`), `:138` (`stamp`), `:152` (`subscribe`: binding, replay); `packages/runtime/src/mcp-events/adapter.ts:449-460` (binding on subscribe/refresh); `packages/sentinel/src/sentinel-webhook-outbox.ts:359` (`enqueueReplay`) |
+| Tests | `packages/runtime/src/__tests__/mcp-events-webhook-cursor.test.ts`, `mcp-events-poll.test.ts`, `mcp-events-codes.test.ts`, `mcp-events-stream.test.ts`, `mcp-events-stream-http.test.ts`, `mcp-events-surface.test.ts`, `mcp-modern-contract-live.test.ts`; fixtures `__tests__/fixtures/mcp-2026-07-28/events-*.json` (copied from the extension text) |
 
 ### Second implementation (interop evidence)
 
@@ -659,9 +726,11 @@ extension, not this AIP, so it is evidence for the wire the binding shares
 with the extension (list, poll, stream, webhook, cursors), not for the
 parts that belong to this AIP (JCS subscription identity, the outbox, the
 sentinel, `events:{}` at `initialize`). Known differences, none of which
-broke the exchange: FastMCP delivers webhooks with a real `cursor` and
-accepts a cursor on subscribe (the reference host sends `null`, §Known
-deviations 5); FastMCP answers `406` unless `Accept` allows both
+broke the exchange: when the check ran, FastMCP delivered webhooks
+with a real `cursor` and accepted a cursor on subscribe while the reference
+host sent `null`; the reference host now does both (§Webhook cursor and
+replay), but that change was made after the check and the webhook cursor
+and replay have not been run against FastMCP; FastMCP answers `406` unless `Accept` allows both
 `application/json` and `text/event-stream`; an unreadable cursor is a
 `truncated: true` replay in FastMCP and `-32602` in the reference host.
 
@@ -716,8 +785,9 @@ A host is conformant to `events/v1` when:
 1. Challenge verification runs before any subscription mutation and never
    caches a verification across a secret change.
 2. Every delivered envelope is upstream-shaped
-   (`{eventId, name, timestamp, data, cursor}`), `cursor` is `null`, and
-   the signature body matches the sent bytes per attempt.
+   (`{eventId, name, timestamp, data, cursor}`), `cursor` is a watermark
+   (§Webhook cursor and replay) or `null` for an event type with no
+   journal, and the signature body matches the sent bytes per attempt.
 3. 2xx acks, 410/413 are terminal, retry is bounded exponential ≤ 5
    attempts, and a serialized body over 256 KiB is only ever sent as
    `{summary, subject}` (+ the documented deviation if any).
@@ -735,8 +805,10 @@ advertised at `initialize`, and `events/list`, `events/subscribe`,
 endpoint as tools, with the error codes of §Error mapping.
 
 A host that declares the `io.modelcontextprotocol/events` extension is
-additionally conformant when: `events/poll` and `events/stream` read one
-journal with interchangeable, principal-bound cursors; `truncated: true`
+additionally conformant when: `events/poll`, `events/stream` and webhook
+delivery share one journal with interchangeable, principal-bound cursors,
+a webhook cursor never passes an unacknowledged delivery, and a subscribe
+with a cursor replays after it under the original event ids; `truncated: true`
 marks every read that starts later than its cursor; `events/stream` sends
 `notifications/events/active` first, answers every validation error before
 any frame, keeps a heartbeat frame carrying the cursor, and releases its
@@ -767,16 +839,23 @@ the implementation's deviation list.
    EVENT contract (plain HTTP for non-MCP clients, A2A, a session tool
    surface over AIP-46). Pull and push reads now exist in `mcp-events/v1`;
    whether they belong in the transport-neutral contract as MUSTs is open.
-6. **Webhook replay**: replaying a webhook subscription from its cursor
-   (and returning a safe watermark as the subscribe `cursor`) would close
-   §Known deviations 5; it needs the webhook path to hold a journal lease.
+6. **Webhook cursor, remaining**: the webhook cursor and replay are
+   specified (§Webhook cursor and replay). Still open: advancing the
+   watermark through quiet periods (it needs the host to prove the
+   provider watch is caught up), a `gap` control envelope over the
+   webhook, and whether an explicit "resend what I may have lost" flag
+   belongs on subscribe, since a refresh with an old cursor is a no-op for
+   events already delivered.
 7. **Second implementer**: the 2-implementer rule for Final. The
    conformance suite in the reference implementation is the starting
    point; extracting a portable one is a blocker on the path from Draft to
    Final, not to Draft. A first cross-check against FastMCP is recorded in
    §Reference Implementation (Second implementation); it covers the
-   extension wire, not the parts specific to this AIP, and leaves webhook
-   delivery to the reference host unverified.
+   extension wire, not the parts specific to this AIP. It predates the
+   webhook cursor and replay (§Webhook cursor and replay): webhook delivery
+   to the reference host, its cursor and its replay from a cursor remain
+   unverified against a second implementation (the egress gate refuses a
+   loopback receiver, so a receiver reachable from the gate is needed).
 
 ## See also
 
