@@ -637,6 +637,40 @@ cited files are unchanged from that commit to `3eb5bd1bd`.
 | Switches | `packages/runtime/src/mcp-config.ts:17-18` (`mcp.eventsExtension`, `mcp.eventsStream`, both default on) |
 | Tests | `packages/runtime/src/__tests__/mcp-events-poll.test.ts`, `mcp-events-codes.test.ts`, `mcp-events-stream.test.ts`, `mcp-events-stream-http.test.ts`, `mcp-events-surface.test.ts`, `mcp-modern-contract-live.test.ts`; fixtures `__tests__/fixtures/mcp-2026-07-28/events-*.json` (copied from the extension text) |
 
+### Second implementation (interop evidence)
+
+The MCP Events extension that the `mcp-events/v1` binding profiles has a
+second, independent implementation: FastMCP (`fastmcp[events]`, version
+4.2.7a3 at the time of the check, 2026-12-04, an experimental upstream
+package). The two were cross-checked in both directions, with the reference
+implementation as the server and FastMCP's own client, and with a FastMCP
+server and a raw 2026-07-28 JSON-RPC client written for the check:
+`server/discover` advertisement, `events/list`, `events/poll`,
+`events/stream` (`notifications/events/active` first, then `event` frames
+carrying their cursor and the subscription id in `_meta`), a cursor handed
+from a poll to a stream and back with no event repeated, and a stream
+reopened from its last cursor after a disconnect. Webhook delivery
+(subscribe, signed challenge, signed deliveries, unsubscribe) was checked
+with a FastMCP server delivering to a local receiver; the reference host's
+egress gate refuses a loopback receiver, so that direction is not covered.
+
+What this shows, and what it does not: FastMCP implements the upstream
+extension, not this AIP, so it is evidence for the wire the binding shares
+with the extension (list, poll, stream, webhook, cursors), not for the
+parts that belong to this AIP (JCS subscription identity, the outbox, the
+sentinel, `events:{}` at `initialize`). Known differences, none of which
+broke the exchange: FastMCP delivers webhooks with a real `cursor` and
+accepts a cursor on subscribe (the reference host sends `null`, §Known
+deviations 5); FastMCP answers `406` unless `Accept` allows both
+`application/json` and `text/event-stream`; an unreadable cursor is a
+`truncated: true` replay in FastMCP and `-32602` in the reference host.
+
+The check scripts are in the reference implementation at
+`scripts/interop/fastmcp-events/` and run with
+`FASTMCP_EVENTS_PYTHON=<python with fastmcp_events>`. They are a starting
+point for the portable conformance suite of open question 7, not that
+suite. This section does not change the status of this AIP.
+
 ## Backwards Compatibility
 
 Additive everywhere. A host that does not mount an events surface exposes
@@ -739,7 +773,10 @@ the implementation's deviation list.
 7. **Second implementer**: the 2-implementer rule for Final. The
    conformance suite in the reference implementation is the starting
    point; extracting a portable one is a blocker on the path from Draft to
-   Final, not to Draft.
+   Final, not to Draft. A first cross-check against FastMCP is recorded in
+   §Reference Implementation (Second implementation); it covers the
+   extension wire, not the parts specific to this AIP, and leaves webhook
+   delivery to the reference host unverified.
 
 ## See also
 
