@@ -267,6 +267,20 @@ era of `/mcp`.
   read from the host's durable copy of each skill, not from the original source
   folder. Skills a host delivers to a session at spawn are unaffected by this
   binding.
+- **Filtering by caller.** What a caller sees is decided per caller, with the
+  [AIP-53](/docs/aip-53) access classes (`read`, `write`, `approve`). Each served
+  skill carries one class, declared by the host operator when the skill is
+  imported. A skill with no class is served to nobody. A `read` skill is served
+  to every caller; a `write` or `approve` skill only to a caller session that
+  opted in by naming `skill://<name>/SKILL.md` exactly (AIP-53's opt-in, no
+  wildcard); an anonymous caller only ever reaches `read` skills. A skill the
+  caller may not see MUST be absent from `skills/list`, and `skills/get` and
+  `resources/read` of any of its files MUST fail as they do for a skill that
+  does not exist (`-32602`, same message shape), so the response never reveals
+  that it exists. Skills are distinct entries, not templates: a host MUST NOT
+  vary the bytes of a skill by caller, so a `digest` always describes what every
+  permitted caller reads. The class governs only this binding; skills delivered
+  to a session at spawn are unaffected.
 - **`skills/list`** returns `{ skills, nextCursor? }`. Each entry is
   `{ uri, frontmatter, resources }`: `uri` is `skill://<name>/SKILL.md`,
   `frontmatter` is the parsed frontmatter of `SKILL.md` encoded as JSON (every
