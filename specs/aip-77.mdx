@@ -270,18 +270,23 @@ era of `/mcp`.
 - **Filtering by caller.** What a caller sees is decided per caller, with the
   [AIP-53](/docs/aip-53) access classes (`read`, `write`, `approve`). Each served
   skill carries one class, declared by the host operator when the skill is
-  imported. A skill with no class is served to nobody. A `read` skill is served
-  to every caller; a `write` or `approve` skill only to a caller session that
-  opted in by naming `skill.<name>` exactly, in the `allow` list of a
+  imported; a skill with no `access` is `read`, which AIP-53 makes visible to
+  every caller. A `write` or `approve` skill is never listed or readable for a
+  caller that has not opted in: it is served only to a caller session that
+  named `skill.<name>` exactly, in the `allow` list of a
   `{ kind: mcp, server: <this host> }` tools item of its AGENT.md
-  ([AIP-42](/docs/aip-42); AIP-53's opt-in, no wildcard); an anonymous caller only ever reaches `read` skills. A skill the
-  caller may not see MUST be absent from `skills/list`, and `skills/get` and
-  `resources/read` of any of its files MUST fail as they do for a skill that
-  does not exist (`-32602`, same message shape), so the response never reveals
-  that it exists. Skills are distinct entries, not templates: a host MUST NOT
-  vary the bytes of a skill by caller, so a `digest` always describes what every
-  permitted caller reads. The class governs only this binding; skills delivered
-  to a session at spawn are unaffected.
+  ([AIP-42](/docs/aip-42); AIP-53's opt-in, no wildcard). An anonymous caller
+  only ever reaches `read` skills. A deny the session carries on
+  `<this host>/skill.<name>` (the AGENT.md `deny` list) wins over every class and
+  over an opt-in. A skill the caller may not see MUST be absent from
+  `skills/list`, and `skills/get` and `resources/read` of any of its files MUST
+  fail as they do for a skill that does not exist (`-32602`, same message shape),
+  so the response never reveals that it exists. Skills are distinct entries, not
+  templates: a host MUST NOT vary the bytes of a skill by caller, so a `digest`
+  always describes what every permitted caller reads. The class governs only this
+  binding; skills delivered to a session at spawn are unaffected. Limit of the
+  reference host: the operator-level mount filters (`denyTools` / `allowTools`)
+  are not applied to skills, only the session's own deny grants are.
 - **`skills/list`** returns `{ skills, nextCursor? }`. Each entry is
   `{ uri, frontmatter, resources }`: `uri` is `skill://<name>/SKILL.md`,
   `frontmatter` is the parsed frontmatter of `SKILL.md` encoded as JSON (every
