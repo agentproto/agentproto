@@ -726,9 +726,11 @@ extension, not this AIP, so it is evidence for the wire the binding shares
 with the extension (list, poll, stream, webhook, cursors), not for the
 parts that belong to this AIP (JCS subscription identity, the outbox, the
 sentinel, `events:{}` at `initialize`). Known differences, none of which
-broke the exchange: FastMCP delivers webhooks with a real `cursor` and
-accepts a cursor on subscribe (the reference host sends `null`, §Known
-deviations 5); FastMCP answers `406` unless `Accept` allows both
+broke the exchange: when the check ran, FastMCP delivered webhooks
+with a real `cursor` and accepted a cursor on subscribe while the reference
+host sent `null`; the reference host now does both (§Webhook cursor and
+replay), but that change was made after the check and the webhook cursor
+and replay have not been run against FastMCP; FastMCP answers `406` unless `Accept` allows both
 `application/json` and `text/event-stream`; an unreadable cursor is a
 `truncated: true` replay in FastMCP and `-32602` in the reference host.
 
@@ -849,8 +851,11 @@ the implementation's deviation list.
    point; extracting a portable one is a blocker on the path from Draft to
    Final, not to Draft. A first cross-check against FastMCP is recorded in
    §Reference Implementation (Second implementation); it covers the
-   extension wire, not the parts specific to this AIP, and leaves webhook
-   delivery to the reference host unverified.
+   extension wire, not the parts specific to this AIP. It predates the
+   webhook cursor and replay (§Webhook cursor and replay): webhook delivery
+   to the reference host, its cursor and its replay from a cursor remain
+   unverified against a second implementation (the egress gate refuses a
+   loopback receiver, so a receiver reachable from the gate is needed).
 
 ## See also
 
