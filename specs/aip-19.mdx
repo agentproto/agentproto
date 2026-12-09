@@ -218,6 +218,30 @@ The audit record MUST NOT contain the plaintext value. The
 `granted_by` field names the matching entry so reviewers can trace
 provenance.
 
+### Egress substitution provider binding
+
+An `egress-substitute` exposure MAY declare `intendedProviders`: the
+egress provider ids the secret may be sent to. Enforcement is opt-in
+on the host side:
+
+- A host that wires the field into its egress proxy MUST substitute
+  the placeholder only when the resolved upstream provider is listed.
+  Otherwise it MUST refuse the request (fail-closed) with the stable
+  error code `provider_not_allowed`, MUST NOT resolve the secret value
+  for that placeholder, and SHOULD log the placeholder name and
+  provider id only, never the value.
+- `intendedProviders` omitted or empty means "undeclared". By default
+  this keeps the legacy behavior (any upstream), so existing secrets
+  keep working.
+- A host MAY run in strict mode (`requireIntendedProviders`), in which
+  undeclared secrets are refused too, with the same `provider_not_allowed`
+  error code. Hosts SHOULD enable it once every
+  egress-substitute secret declares its providers.
+
+Without enforcement the field is only an audit/UX hint, and a
+compromised agent could replay a placeholder against an unintended
+upstream to exfiltrate the value; hosts SHOULD enable enforcement.
+
 ### Reveal lifecycle
 
 ```
