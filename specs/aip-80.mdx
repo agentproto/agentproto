@@ -10,7 +10,7 @@ requires: [1, 7]
 discussions-to: https://github.com/agentproto/agentproto/discussions
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 layer: host
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-11
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | Title | REACH (reach/v1): messages, asks, adapters, routes, and receipts for reaching the human |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval requests whose transport and decision channels this AIP composes with) |
 | Composes with | [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front) |
@@ -368,6 +368,80 @@ the adapter is. It is the prerequisite of the unified ask: a permission
 and an approval ride the same route, and adapters gain a way to hand an
 answer back without each growing its own decide path.
 
+### Re-presentation, `question` and `run-input` subjects, reserved options (2026-12-11 amendment)
+
+> **Draft AIP-80 amendment** (2026-12-11). *Normative identifiers
+> (field names, literals, reason strings) are English and final.* It
+> serves the FOLLOW-UP AIP proposed in agentproto/agentproto#237. Nothing
+> here changes a host that does not use it.
+
+#### Re-presenting an ask for the same subject
+
+A producer sometimes shows the same unanswered ask again. Dedupe (one
+`dedupeKey`, at most one human-visible message per adapter) would drop
+the second send, and giving it a new `dedupeKey` would break answer
+routing, because the key names the subject.
+
+- A re-presentation carries an **ordinal**: the envelope gains OPTIONAL
+  `ordinal` (a positive integer, 1 for the first presentation). The
+  adapter's dedupe identity is the pair `(dedupeKey, ordinal)`: the same
+  pair is deduped as before, a higher ordinal is a new message. A message
+  without `ordinal` is ordinal 1.
+- The **subject's key does not change**. An answer to any presentation
+  carries the same `dedupeKey` (`approval:<id>`, `question:<id>`, ...)
+  and is applied to the judge of the subject. An answer to a superseded
+  presentation, if it arrives, is applied exactly like one to the current
+  presentation, and refused `not_pending` once the subject is answered.
+- Before sending presentation *n + 1* the host MUST `close` presentation
+  *n* with outcome `superseded` (on the adapter that acknowledged it,
+  when that adapter can), so that one live presentation exists per
+  subject. A failed `close` does not block the re-presentation.
+- Receipts are kept per `(dedupeKey, ordinal)`. The restart rule is
+  unchanged: a restart MUST NOT re-announce a presentation whose receipt
+  is already kept.
+- The floor applies to each presentation: an ask that is re-presented
+  still ends with `delivered`, `deferred` or a `reach:undelivered` event.
+- Whether and when to re-present is the producer's policy, never this
+  AIP's.
+
+#### `question` and `run-input` subjects
+
+`ask.ref` names an approval id, a permission id or a question id. This
+amendment states the two further subject kinds and their judges:
+
+| Subject kind | `dedupeKey` | Judge |
+|---|---|---|
+| `question` | `question:<id>` | The producer's question judge: it validates the option against the options the ask offered, records the answer with the answering channel and actor, and refuses with a named refusal otherwise. |
+| `run-input` | `run-input:<id>` | The run engine that parked the step awaiting input: the answer is applied as the step's input. |
+
+- A host that has no judge for one of these kinds answers `no_judge`;
+  the answer is never dropped into another judge.
+- As for approvals, an adapter's answer counts only when its surface is a
+  declared channel for the subject; an unlisted surface is refused
+  `channel_not_declared`.
+- A question's answer is not a decision on an approval and is not
+  signed, but a host that keeps an AIP-7 audit chain SHOULD append it
+  there (`question:answered`, see the AIP-7 follow-up amendment).
+
+#### Reserved option ids
+
+Two option ids have a fixed meaning in every ask whose subject kind
+declares support for them:
+
+| Option id | Meaning |
+|---|---|
+| `snooze:<id>` | "Ask me again later." `<id>` names one of a small set of discrete delays configured in the host (for example `tomorrow`, `3d`, `1w`); an answer carries an option id, never a free parameter. The judge schedules the next presentation; it does not decide the subject. |
+| `drop` | "I no longer want to be asked." The judge withdraws the ask; it does not decide the subject in either direction. For an approval, the judge cancels it (AIP-7), it never denies it. |
+
+- Producers MUST NOT use these ids for their own options, and a host
+  MUST refuse an ask that offers `snooze:*` or `drop` for a subject whose
+  judge does not support them (`unknown_option` on the answer).
+- They are offered in addition to the subject's own options and never
+  replace them. An adapter with few actions (`actions` capability) SHOULD
+  keep the subject's own options and then these, in this order.
+- `snooze` and `drop` are human acts: no agent-callable surface may
+  produce them.
+
 ### Conformance
 
 A host conforms to `reach/v1` when:
@@ -500,3 +574,4 @@ named refusals).
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
+| 1.1.0 | 2026-12-11 |  |
