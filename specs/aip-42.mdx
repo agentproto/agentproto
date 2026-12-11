@@ -11,7 +11,7 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/42
 layer: identity
 package: "@agentproto/agent"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/agent
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-11
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 42 |
 | Title | AGENT (agent/v1): base runnable agent primitive |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Domain | agents.sh |
 | Requires | [AIP-9](/docs/aip-9) (runtime), [AIP-14](/docs/aip-14), [AIP-15](/docs/aip-15), [AIP-17](/docs/aip-17), [AIP-23](/docs/aip-23), [AIP-25](/docs/aip-25), [AIP-37](/docs/aip-37), [AIP-38](/docs/aip-38), [AIP-39](/docs/aip-39), [AIP-41](/docs/aip-41) |
@@ -339,6 +339,66 @@ on:
 Hook values are action-ref(s) — single ref or array. Hooks fire
 per [AIP-37 LIFECYCLE](/docs/aip-37) event. Errors in hooks are
 logged but do NOT abort the conversation.
+
+### Follow-ups
+
+> **Draft AIP-42 amendment** (2026-12-11). *Normative identifiers
+> (field names, literals) are English and final.*
+
+An agent MAY declare how follow-ups apply to it in an optional
+`followups` block (`inline | ref | file`, like every composable block).
+The semantics of the keys belong to the FOLLOW-UP AIP proposed in
+agentproto/agentproto#237; this AIP only admits the block into the closed
+frontmatter schema and fixes its shape. A host that does not implement
+follow-ups MUST reject a manifest that carries the block (the schema is
+closed) rather than ignore it. The block is the unit of composition: it
+can be written once in a shared file and referenced by many agents, each
+overriding leaves. The values below are examples, not defaults.
+
+```yaml
+followups:
+  enabled: true
+  principal: owner                  # the AIP-80 principal for its waits
+  commitments:
+    default_due: P1D                # when the agent gives none
+    max_redates: 2
+    max_idle_wakes: 2
+  waits:
+    act_within: P1D
+    max_rerequests: 2
+  escalation: [supervisor, principal]
+  watch: false                      # the optional lens
+  tunable:                          # what the agent itself may change
+    commitments.default_due: { min: PT1H, max: P7D }
+```
+
+- `enabled` is a boolean. `principal` is an AIP-80 principal name.
+  `commitments.default_due`, `waits.act_within` are ISO 8601 durations;
+  `commitments.max_redates`, `commitments.max_idle_wakes`,
+  `waits.max_rerequests` are non-negative integers. `escalation` is an
+  ordered list of role names. `watch` is a boolean. `tunable` maps a
+  dotted key of this block to `{ min, max }` bounds in the key's own
+  type.
+- All keys are optional; the block's own schema is closed, so an unknown
+  key is a validation error.
+- An agent MAY change a value listed under `tunable`, within its bounds,
+  through the host's tune operation. The change is stored per agent
+  identity, applies from the agent's next session, and an operator can
+  reset or pin any value.
+- An agent MUST NOT be able to set `enabled: false`, shorten its
+  `escalation`, raise a bound, or tune a key that is not listed. Asking
+  for any of these is a request to its principal, not a write.
+- Budgets and the re-presentation schedule are per principal and live in
+  host configuration, never in this block.
+
+Frontmatter additions: the Optional fields table gains
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `followups` | followups-block | absent | How follow-ups apply to this agent. See [Follow-ups](#follow-ups). |
+
+and the TypeScript shape gains `followups?: FollowupsBlock`. The
+amendment is additive: a manifest without the block is unchanged.
 
 ### Vendor extensions
 
@@ -770,3 +830,4 @@ The reference implementation is [`@agentproto/agent`](https://github.com/agentpr
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
+| 1.1.0 | 2026-12-11 |  |
