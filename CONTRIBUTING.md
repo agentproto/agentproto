@@ -75,7 +75,9 @@ Draft  →  Review  →  Stable  →  Final
 An AIP becomes `Stable` when it has a **real reference implementation that
 is published and used by a host** (the reference runtime or another) and all
 required sections are complete. A Draft may go straight to Stable when its
-implementation already exists and is in use; Review is not required. A
+implementation already exists and is in use; Review is not required. For a
+Meta AIP, whose reference implementation is optional, Stable asks instead that
+the process or tooling it describes is in use. A
 Stable AIP carries a `version` (`1.0.0` at promotion). A backward-compatible
 revision bumps the version and adds a row to the file's *Revision history*.
 A change that breaks conformant implementations needs a new AIP that
