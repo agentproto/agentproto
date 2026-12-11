@@ -1,0 +1,432 @@
+---
+title: "AIP-82: MANDATE (mandate/v1): per-action autonomy and human-approved standing grants, enforced where the action runs"
+description: "Specifies two autonomy levels an agent can hold for an action (ask, standing), the mandate: a standing grant that exists only because a human approved its exact text through AIP-7, with scope, caps, mandatory expiry, reporting and revocation, the usage ledger that consumes its caps, and the enforcement rule: the decision is made at the point the action runs, fails closed, and an exhausted or missing mandate falls back to ask. Covers tool servers that expose generic actuators."
+aip: 82
+status: Draft
+type: Schema
+created: 2026-12-11
+author: Jeremy André <jeremy@agentik.net>
+requires: [1, 7, 38, 39, 42, 80]
+discussions-to: https://github.com/agentproto/agentproto/discussions
+layer: host
+---
+
+| Field | Value |
+|---|---|
+| AIP | 82 |
+| Title | MANDATE (mandate/v1): per-action autonomy and human-approved standing grants, enforced where the action runs |
+| Author | Jeremy André &lt;jeremy@agentik.net&gt; |
+| Status | Draft |
+| Type | Schema |
+| Requires | [AIP-1](/docs/aip-1), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval that issues a mandate, the audit chain), [AIP-38](/docs/aip-38) (POLICY: the grant and limit shapes a mandate compiles to), [AIP-39](/docs/aip-39) (ACTION: the verbs levels attach to), [AIP-42](/docs/aip-42) (AGENT), [AIP-80](/docs/aip-80) (REACH: reports of use) |
+| Composes with | AIP-81 (FOLLOW-UP: a request for a mandate is a wait; an unanswered one authorizes nothing), [AIP-19](/docs/aip-19) (SECRETS), [AIP-49](/docs/aip-49) (WALLET), [AIP-76](/docs/aip-76) (EVENT) |
+| Created | 2026-12-11 |
+| Reference implementation | None yet. |
+
+## Abstract
+
+Whether an agent may send a message, publish, spend or write to
+production is today either a sentence in its prompt or the plain
+presence or absence of a tool. The first is not enforced; the second is
+all or nothing. There is no way to say "this agent may send follow-up
+messages from this approved template to this approved list, at most ten
+a week, until the end of the month, and must ask for anything else",
+and have the system hold it to that.
+
+AIP-82 defines:
+
+- two **autonomy levels** per action and per agent: `ask` (a human
+  approves each occurrence) and `standing` (the action proceeds under
+  a mandate);
+- the **mandate**: a standing grant that came into force only because
+  a human approved its exact text through an AIP-7 approval. It has a
+  scope, caps, a mandatory expiry, a reporting rule, and can be
+  revoked at any time;
+- the **enforcement rule**: the level is decided by the host at the
+  point where the action runs, outside the agent's process and prompt.
+  Unknown is refused. An expired, exhausted, revoked or non-matching
+  mandate does not fail open: the action falls back to `ask`.
+
+There is deliberately no level where an action proceeds because a
+human did not object in time. "Tell me, then act" is expressed as a
+mandate the human granted in advance, whose every use is reported.
+
+This AIP introduces no new policy language. It specifies how existing
+pieces (AIP-39 approval classes, AIP-38 grants and limits, AIP-7
+approvals) combine into something a human can grant once and a host can
+hold an agent to.
+
+## Motivation
+
+- **A per-occurrence yes does not scale and a blanket yes is unsafe.**
+  Deployments that require a human click for every outbound act see
+  agents prepare work that never leaves; deployments that hand over the
+  tool see acts nobody chose. The middle (a bounded, revocable standing
+  permission) has no object.
+- **Text is not a control.** A level written in a prompt is a
+  preference the model may or may not follow. A check that matches
+  command strings can be routed around by invoking the same program
+  another way. Only a decision taken where the effect is produced, on
+  credentials the agent does not hold, is a control.
+- **Asking for everything wears out the asker.** When nearly every
+  prompt is accepted, the prompt stops carrying information and tends
+  to stop being read. The remedy is fewer, better asks, which requires
+  a safe way to stop asking for a bounded class.
+- **Silence must not become the grant.** "I will do X unless you object
+  within 48 hours" makes inattention an authorization, whether it is
+  phrased by an agent or built into a level.
+- **Generic actuators defeat per-tool levels.** A server that offers
+  both "publish" (guarded) and "click" (unguarded) has no guard.
+
+## Specification
+
+### Levels
+
+| Level | The action runs when |
+|---|---|
+| `ask` | an AIP-7 approval pinning this exact payload is approved, then consumed |
+| `standing` | a mandate in force covers this exact call |
+
+Rules:
+
+- The level is resolved per call from (agent identity, action id,
+  scope attributes). `ask` needs no mandate and is the default for
+  every effectful action.
+- **Classified actions.** A host keeps an action registry in which
+  each effectful tool, driver call or app tool `implements` an AIP-39
+  action with an explicit `risk_level` and approval class. A call to
+  something absent from the registry is **refused**, not treated as
+  `ask`: an unclassified effect is a configuration error to surface. A
+  host SHOULD introduce this refusal in observe-only mode first and
+  publish what would have been refused.
+- **Relation to the AIP-39 approval class**, which is a floor:
+
+  | AIP-39 `approval` | Without mandate | Mandate possible |
+  |---|---|---|
+  | `auto` (and `risk_level: 0`) | runs | not needed; outside this AIP |
+  | `on-mutate` | `ask` when it mutates | yes |
+  | `policy:<ref>` | as the policy decides | yes, if the policy allows it |
+  | `always` | `ask` | **never** |
+
+- An agent manifest MAY declare the level it *requests* for an action.
+  The declaration is inert until a mandate grants it.
+- AIP-7 `approvalEscalation` and `autonomy` settings still apply to
+  the `ask` path; a mandate never lowers them for calls it does not
+  cover.
+
+### The mandate
+
+```yaml
+schema: mandate/v1
+id: mnd_...
+agent: <AIP-42 agent id>             # exactly one; never a session
+principal: <AIP-80 principal>        # the human who granted it
+purpose: "Second message to the people who did not reply"
+actions:
+  - action: "messaging:send"
+    scope:                            # attributes the call must match
+      template: sha256:...            # content the human saw, by hash
+      audience: list:sha256:...       # the exact recipient set, by hash
+      channel: email
+caps:
+  - { kind: count, value: 10, window: P7D }
+  - { kind: count, value: 40 }        # lifetime
+  - { kind: count, value: 1, per: recipient }
+  - { kind: amount, value: 0, currency: EUR }
+report: each                          # each | digest
+not_before: 2026-12-12T08:00:00Z
+expires_at: 2026-12-26T18:00:00Z      # REQUIRED
+stop_when:                            # host-evaluated tripwires
+  - { event: "messaging:complaint", source: <declared source>, count: 1 }
+issued_by: apr_...                    # the AIP-7 approval that issued it
+```
+
+- **A doctype of its own.** `mandate/v1` is the document a human
+  approves. At issuance the host compiles it to an AIP-38 grant with
+  limits, attached to the agent; AIP-38 remains the evaluation shape.
+- **Issuance.** A mandate comes into force only when an AIP-7 approval
+  whose pinned payload is the canonical form of this document is
+  approved. The host writes the mandate at the decision; no tool an
+  agent can call creates, edits or extends one. An agent MAY *propose*
+  a mandate: the proposal is the approval request, and under AIP-81 a
+  wait. An unanswered proposal grants nothing.
+- **A stronger approval than an ordinary one.** A mandate proposal
+  MUST be decided one at a time (never as part of a batch), on a
+  channel the host has marked able to show the full preview, and the
+  host MUST record that every hashed content was opened or displayed
+  before the decision was accepted. Where it cannot, it refuses the
+  decision and says why.
+- **What the human sees.** The preview is rendered from the document,
+  without a model: the agent, the purpose, each action in plain words,
+  the scope with the *contents* behind every hash (the template text,
+  the recipient list), every cap, the dates, how uses are reported,
+  and how to revoke.
+- **Scope attributes are computed by the host.** Each action declares
+  in its AIP-39 metadata the scope attributes a call carries and the
+  extractor that computes them from the call as it is about to be
+  executed (not from what the agent says about it). A mandate MUST
+  constrain every attribute the action marks required; the host
+  refuses one that omits any.
+- **Scope by content.** Attributes that stand for content the human
+  validated (a message template, a recipient list, a document) are
+  hashes of that content, recomputed by the host from what is about to
+  leave. A template with variables is hashed together with its
+  variable schema; variables MUST be bounded (length, character class,
+  no markup, no links unless the schema lists them), and the preview
+  shows a worst-case rendering.
+- **Expiry is mandatory** and SHOULD be the shortest that lets the work
+  finish. A host MUST refuse a mandate without `expires_at` and SHOULD
+  cap the maximum duration by configuration.
+- **Reporting.** `report: each` sends the principal an AIP-80 `tell`
+  after every use, with a revoke control; `report: digest` lists uses
+  in the AIP-81 digest. The report is information after the fact. It
+  never gates the action, and nothing in this AIP starts a countdown
+  on a human.
+- **Narrowing only.** A mandate cannot be delegated wider. Sub-agents
+  act under the same mandate and the same ledger, or under none.
+- **Revocation.** The principal can revoke at any time through any
+  declared decision channel; it takes effect before the next call is
+  decided. An agent can surrender its own mandate.
+- **Tripwires.** `stop_when` conditions are AIP-76 events from a
+  source the host has declared for that action (a provider webhook, a
+  sentinel). When one is met the host suspends the mandate and opens a
+  wait on the principal (AIP-81). Suspension needs no human; resumption
+  does. A host MUST refuse a mandate naming an event no declared
+  source can produce.
+
+### The usage ledger
+
+Each mandate has an append-only ledger. Deciding a call under a mandate
+and recording its use are one atomic step:
+
+1. Resolve the candidate mandates for (agent, action).
+2. For each, check `not_before`, `expires_at`, revocation, suspension,
+   scope match (recomputing attributes and hashes), and every cap
+   against the ledger.
+3. If one admits the call, append `{callId, at, action, attributes
+   digest, cap counters}` and proceed. If none does, the call is at
+   level `ask`.
+4. On completion, append the result (`done`, `failed`). A failed call
+   does not return its count unless the implementor reports that no
+   effect occurred.
+
+Two concurrent calls MUST NOT both be admitted by the last unit of a
+cap. The ledger is hash-chained in the AIP-7 audit log.
+
+### Enforcement
+
+- **Where.** The decision is taken by the host in the code path that
+  invokes the action's implementor (AIP-39 `implementations`): the tool
+  dispatch for built-in and imported tools, the app-tool authorization,
+  the driver call. Every implementor of an effectful action MUST be
+  reachable only through such a path.
+- **Fail closed.** If the decision cannot be computed (policy
+  unreadable, ledger unavailable, approval engine down, timeout), the
+  call is refused. A hook or callback that times out MUST NOT let the
+  call through.
+- **Complete mediation.** The credentials an effect needs (mail
+  transport, messaging API, payment token, publishing key) MUST be held
+  where only the mediated path can use them: behind the host or a
+  broker (AIP-19), never in the agent's environment, files it can read,
+  or a browser profile it drives. A host that cannot guarantee this for
+  an action MUST NOT offer `standing` for it and MUST say so in
+  `mandate_explain`.
+- **No lateral path.** A host MUST NOT expose to agents any tool that
+  answers an approval, a held permission for an effectful action, or a
+  mandate proposal. Where supervisors can answer sub-agents'
+  permissions, effectful action classes are excluded from that power.
+- **Explain.** `mandate_explain(agent, action, attributes)` returns the
+  level that would apply, the mandate that grants it or the reason none
+  does, and whether the decision is authoritative for that action on
+  this host.
+
+### Tool servers and generic actuators
+
+Some tools are not one action. A browser-control server, a remote
+shell or a raw protocol bridge exposes **generic actuators** (click,
+fill a field, evaluate a script, send a protocol command) next to
+named, high-level tools (publish a post). The high-level tool can
+carry an approval class; the actuator reaches the same button with
+none. A level attached to a tool name alone is therefore bypassed by
+construction: the agent clicks "Publish" instead of calling `publish`.
+
+Rules for a server that exposes actuators:
+
+1. **Actuators declare an action and its required scope.** Each
+   actuator `implements` an action (for example `browser:actuate`,
+   `browser:evaluate`, `browser:raw`) whose AIP-39 metadata lists the
+   scope attributes every call carries, computed by the server, never
+   taken from the agent's arguments: the **identity context** (does
+   this profile act as a human or hold their sessions), the **target**
+   (origin of the page), and for evaluate and raw commands the
+   **method**.
+2. **The level is resolved on those attributes.** The same `click` is
+   `standing` on a profile with no identity and an allow-listed origin, and
+   `ask` on a profile that acts as a person. An actuator call whose
+   attributes the server cannot compute is refused.
+3. **The unit of approval is an interaction grant, not a click.**
+   Approving each click is unusable and would be approved unread. On an
+   identity-bearing profile an agent obtains a short mandate: this
+   profile, these origins, at most N actuator calls, for M minutes, for
+   a stated purpose. It is issued, capped, expired and revoked like any
+   mandate, and its `expires_at` is counted in minutes.
+4. **Effect points stay `ask` inside a grant.** The server detects the
+   moments an interaction commits something outward: a form submission,
+   a request with a body to an origin outside the grant, a file upload,
+   a download leaving the sandbox, a payment or permission dialog. At
+   such a point the server suspends the call and raises an approval
+   pinning what is about to leave (the form fields, the destination).
+   An interaction grant never covers an effect point unless its scope
+   names that exact effect by content hash.
+5. **No weaker path than the named tool.** Where the server offers a
+   high-level tool with approval class `always` or `on-mutate` for some
+   origin, actuators on that origin under an identity-bearing profile
+   are at most `ask` per effect point. A host MUST reject a mandate
+   that would give an actuator more freedom on an origin than the
+   named tool for the same effect has.
+6. **Script evaluation and raw commands are the widest actuators.**
+   They can do anything the others can, without leaving a recognisable
+   effect point. They are `ask` per call on an identity-bearing
+   profile, with the script or command pinned as the payload, unless a
+   mandate's scope lists the exact methods allowed and those methods
+   are read-only.
+7. **The server refuses on its own.** The host decides and the server
+   enforces: the host forwards an actuator call with a short-lived
+   **decision receipt** (call digest, level, the approval or mandate
+   that admitted it, expiry) signed with a key the agent does not hold.
+   A server conforming to this AIP executes an effectful actuator call
+   only with a valid receipt for that exact call, and answers anything
+   else with a typed refusal the host can turn into an approval
+   request. An agent that reaches the server by another route (a second
+   client, a direct socket) gets the refusal, not the effect.
+8. **Observation is free.** Screenshots, DOM reads and navigation to
+   allow-listed origins are `risk_level: 0` or `1` and outside this
+   section, except on profiles the operator marks as holding private
+   data.
+
+
+### Host surface
+
+| Tool (agent-callable) | Does |
+|---|---|
+| `mandate_list` | The caller's mandates, with remaining caps and expiry. |
+| `mandate_explain` | See above. |
+| `mandate_propose` | Create the approval request for a mandate document. |
+| `mandate_surrender` | Give up one of the caller's own mandates. |
+
+Operator and principal surfaces: list all, revoke, resume a suspended
+mandate, read a ledger.
+
+Lifecycle events (names to be registered per AIP-37 / AIP-71 naming):
+issued, used, exhausted, suspended, revoked, expired, and a refusal
+event carrying the rule that refused.
+
+### Conformance
+
+A conforming host passes, for every effectful action it offers at
+`standing`:
+
+1. **Refusal tests.** With no mandate, with an expired one, a revoked
+   one, an exhausted cap, a scope mismatch (one character of the
+   template changed; one recipient added), and with the decision engine
+   stopped, the action does not run through any offered path.
+2. **Concurrency test.** N parallel calls against a cap of 1 produce
+   exactly one effect.
+3. **Actuator tests.** For a server with generic actuators: on an
+   identity-bearing profile, an actuator call with no receipt, with a
+   receipt for another call, and after the interaction grant's cap or
+   expiry is refused by the server itself; an effect point inside a
+   grant raises an approval instead of committing.
+4. **Reconciliation.** A report that joins the effect provider's own
+   record (messages actually sent, payments actually made) with the
+   approvals consumed and mandate ledgers, and lists every effect with
+   no authorization. A conforming deployment's report is empty; a host
+   MUST provide the report, since prevention alone cannot be proven.
+5. **Audit.** Every issuance, use, suspension and revocation is in the
+   AIP-7 chain and verifiable offline.
+
+## Rationale
+
+**Why a doctype that compiles to AIP-38, not a bare AIP-38 block.** A
+mandate is a grant with limits, and AIP-38 specifies both. What AIP-38
+does not carry is the principal, the issuing approval, the reporting
+rule and the content hashes a human saw. Those belong to the thing the
+human signs; evaluation stays one language.
+
+**Why issuance through an approval.** The human's act must bind exact
+bytes. AIP-7 already pins a payload, signs the decision and chains the
+audit. A mandate edited in a file has none of that and can be edited by
+whoever can write the file.
+
+**Why hashes in scope.** "Messages of this kind" is what a human means
+and what an agent can reinterpret. The hash of the template and of the
+list is what was seen. Anything else is `ask`.
+
+**Why fall back to `ask`, not refuse.** A mandate that runs out should
+degrade to the safe, working mode, not stop the work. Refusal is for
+the unclassified and the undecidable.
+
+**Why no veto-window level.** A level where the host tells the human
+and acts unless they object within a delay is consent by silence with
+a timer on it. It contradicts the rule AIP-81 states for waits, and it
+is the weakest control exactly when the human is busiest. The need
+behind it (seeing a new permission at work before trusting it) is met
+by `report: each`, a low first cap, and a short first expiry: the
+human sees every use and can revoke, and nothing ran because they were
+away.
+
+**Why a reconciliation report in conformance.** A host can prove what
+it refused; it cannot prove that no path exists outside it. Comparing
+against the provider's record is the only check that catches an effect
+the host never saw.
+
+## Reference Implementation
+
+None. In the reference runtime, AIP-7 approvals, AIP-38 grant
+evaluation (including expiry and revocation) and a call-time gate for
+tool grants exist; the gate is deny-only and not authoritative, limits
+and requirements are parsed but not evaluated, there is no standing
+grant, and browser actuators carry no approval.
+
+## Backwards Compatibility
+
+Additive. A host with no mandates behaves as today: effectful actions
+are `ask` where an approval class says so. Refusing unclassified
+effectful actions is a breaking operational change and starts in
+observe-only mode.
+
+## Security Considerations
+
+- **The mandate is the attack surface.** A proposal is agent-authored
+  text shown to a human for approval. The preview is generated by the
+  host from the document; free-text fields are bounded and rendered as
+  data; hashed contents are shown. One tap on a mandate is worth many
+  taps on single acts, which is why its approval is stricter.
+- **Scope smuggling.** Attributes not covered by scope are
+  unconstrained; hence required attributes and host-side extractors.
+- **Injected instructions.** Content from third parties (an inbound
+  message) can instruct an agent to act. Under `standing` the scope and
+  caps are the only defence: they bound what any instruction can
+  obtain. Hosts SHOULD keep recipients, not just templates, in scope,
+  and a per-recipient cap.
+- **Harness-level bypass modes.** Some harnesses can run with their own
+  permission prompts disabled. Enforcement in this AIP does not rely on
+  harness prompts.
+- **Clock.** Expiry and windows use the host clock; an agent never
+  supplies time.
+
+## Open questions
+
+1. Spend: should amount caps consume an AIP-49 wallet envelope rather
+   than a counter?
+2. Multi-principal mandates (two humans must approve): defer to AIP-7
+   `requiredSignatures`?
+3. Should a host suggest a mandate when a class of `ask` is approved
+   unchanged many times in a row? Useful, but it invites drafting
+   grants from habit; left out of v1.
+4. How does a server detect effect points reliably on arbitrary pages?
+   The list in the actuator section is a floor, not a proof.
+
+## See also
+
+- [AIP-7](/docs/aip-7), [AIP-38](/docs/aip-38), [AIP-39](/docs/aip-39), AIP-81
