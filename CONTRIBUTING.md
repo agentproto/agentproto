@@ -32,13 +32,14 @@ Every AIP MUST start with YAML frontmatter:
 aip: XXXX                                   # Editors assign — leave as XXXX
 title: <short, descriptive title>
 author: <Your Name <your@email>>
-status: Draft                                # Always start here
+status: Draft                                # Always start here (Draft | Review | Stable | Final)
 type: Meta | Schema | Core                  # Pick exactly one
 created: YYYY-MM-DD
 requires: [<aip>, <aip>]                    # Optional — list AIPs this depends on
 replaces: <aip>                              # Optional — only if this supersedes a prior Final AIP
 discussions-to: <github discussion URL>     # Optional but encouraged
 ref-impl: <repo URL>                         # Required for Schema/Core
+version: <semver>                           # Required once Stable; 1.0.0 at promotion
 ---
 ```
 
@@ -55,20 +56,36 @@ ref-impl: <repo URL>                         # Required for Schema/Core
 ## Lifecycle
 
 ```
-Draft  →  Review  →  Final
-   ↘                    ↓
-    Withdrawn       Superseded
+Draft  →  Review  →  Stable  →  Final
+   ↘   ↘______________↗           ↓
+    Withdrawn                Superseded
+
+(Draft → Stable is allowed when the implementation already exists and is used.)
 ```
 
 - **Draft** — open for substantial change
 - **Review** — minimum 14 days, clock resets on substantive changes
+- **Stable** — real reference implementation, published and used by a host; required sections complete; versioned (`version`, `1.0.0` at promotion): a compatible revision bumps the version and is logged in the file's Revision history, a breaking change needs a new AIP that replaces it. A Draft may become Stable directly
 - **Final** — only errata accepted; replacing requires a new AIP
 - **Superseded** — replaced by a later AIP
 - **Withdrawn** — author or editors abandoned
 
+## Reaching Stable
+
+An AIP becomes `Stable` when it has a **real reference implementation that
+is published and used by a host** (the reference runtime or another) and all
+required sections are complete. A Draft may go straight to Stable when its
+implementation already exists and is in use; Review is not required. For a
+Meta AIP, whose reference implementation is optional, Stable asks instead that
+the process or tooling it describes is in use. A
+Stable AIP carries a `version` (`1.0.0` at promotion). A backward-compatible
+revision bumps the version and adds a row to the file's *Revision history*.
+A change that breaks conformant implementations needs a new AIP that
+`replaces` the old one.
+
 ## The 2-implementer rule
 
-To move from `Review` to `Final`, an AIP MUST have at least **two
+To move from `Review` or `Stable` to `Final` (the 14 days of open review may be spent in either status), an AIP MUST have at least **two
 independent implementations** — one of which MAY be the author's
 reference impl, but at least one other MUST come from a different
 organization or maintainer.

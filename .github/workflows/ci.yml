@@ -161,6 +161,17 @@ jobs:
                 fail=1
               fi
             done
+            # Status must be a known lifecycle value (AIP-1).
+            st=$({ sed -n '2,/^---$/p' "$f" | grep -m1 -E "^status:" || true; } | sed -E 's/^status:[[:space:]]*//; s/[[:space:]]*$//')
+            case "$st" in
+              Draft|Review|Stable|Final|Superseded|Withdrawn) ;;
+              *) echo "::error file=$f::unknown status '$st'"; fail=1 ;;
+            esac
+            # A Stable spec carries a version.
+            if [ "$st" = "Stable" ] && ! sed -n '2,/^---$/p' "$f" | grep -qE "^version:[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+"; then
+              echo "::error file=$f::Stable spec is missing a semver 'version'"
+              fail=1
+            fi
             # Authorship: either a single `author:` (own work), or both
             # `spec-author:` + `aip-editor:` (external spec adapted into AIP).
             if ! grep -qE "^author:" "$f"; then

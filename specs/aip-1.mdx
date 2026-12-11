@@ -52,14 +52,29 @@ AIPs fill that gap.
 Every AIP moves through these states:
 
 ```
-Draft  →  Review  →  Final
-   ↘                    ↓
-    Withdrawn       Superseded
+Draft  →  Review  →  Stable  →  Final
+   ↘   ↘______________↗           ↓
+    Withdrawn                Superseded
+
+(Draft → Stable is allowed when the implementation already exists and is used.)
 ```
 
 - **Draft** — Authored, opened as a PR. Open for substantial change.
 - **Review** — Author requests review. Pinned by editors for ≥14 days. The
   community comments and challenges. Author may iterate.
+- **Stable** — The spec has a real reference implementation that is
+  published and used by a host (the reference runtime or another), and all
+  required sections are complete. It is versioned: it carries a `version`
+  (semver, `1.0.0` when it becomes Stable). A backward-compatible revision
+  (clarification, correction, additive change) is accepted: it bumps the
+  version and is recorded in the file's *Revision history*. A change that
+  breaks conformant implementations is not a revision: it requires a new AIP
+  that *Supersedes* this one. A Draft may become Stable directly when its
+  implementation already exists and is used; Review is not a required step.
+  For a Meta AIP, whose reference implementation is optional, Stable asks
+  instead that the process or tooling it describes is in use.
+  For a Meta AIP, whose reference implementation is optional, Stable asks
+  instead that the process or tooling it describes is in use.
 - **Final** — Editors merge and assign Final. The spec is now stable; only
   errata are accepted. Replacing it requires a new AIP that *Supersedes*.
 - **Superseded** — A later AIP has replaced this one. The doc remains
@@ -89,9 +104,10 @@ Every AIP MUST start with YAML frontmatter containing at minimum:
 aip: <integer>                  # The AIP number
 title: "AIP-XXXX: <NAME> (<name>/v1): <summary>"
 author: <name <email>>
-status: Draft | Review | Final | Superseded | Withdrawn
+status: Draft | Review | Stable | Final | Superseded | Withdrawn
 type: Meta | Schema | Core
 created: YYYY-MM-DD
+version: <semver>               # required once status=Stable (1.0.0 at promotion)
 requires: [<aip>, ...]          # optional — only if other AIPs are dependencies
 replaces: <aip>                 # optional — when status=Final and this supersedes
 discussions-to: <url>           # optional — pointer to a discussion thread
@@ -166,9 +182,12 @@ To propose a new AIP:
    `Draft`.
 5. Open a PR. Editors assign a number and tag the PR. Iterate based on
    review.
-6. When you believe the spec is stable, comment to request `Review`. After
-   ≥14 days of open review, editors move to `Final` if no blocking
-   concerns remain.
+6. When the reference implementation is already published and in use,
+   request `Stable` (set `version: 1.0.0`). Otherwise, when you believe the
+   spec is ready, comment to request `Review`; editors move it to `Stable`
+   once the implementation is published and used.
+7. After ≥14 days of open review (counted while the AIP is in Review or
+   Stable), and with two independent implementations, editors move to `Final` if no blocking concerns remain.
 
 ## Adjacency to other specs
 
