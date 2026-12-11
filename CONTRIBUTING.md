@@ -83,7 +83,7 @@ A change that breaks conformant implementations needs a new AIP that
 
 ## The 2-implementer rule
 
-To move from `Review` or `Stable` to `Final`, an AIP MUST have at least **two
+To move from `Review` or `Stable` to `Final` (the 14 days of open review may be spent in either status), an AIP MUST have at least **two
 independent implementations** — one of which MAY be the author's
 reference impl, but at least one other MUST come from a different
 organization or maintainer.
