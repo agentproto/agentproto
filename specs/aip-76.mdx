@@ -2,7 +2,7 @@
 title: "AIP-76: EVENT (event/v1): host event subscriptions and signed webhook delivery, with the mcp-events/v1 binding"
 description: "Fixes how an agentproto host lets an external client watch it: event definitions (name, description, delivery, inputSchema, payloadSchema), subscription identity (RFC 8785 JCS-deterministic sub_<hex32>, idempotent subscribe/refresh/unsubscribe, ttlMs 60s..30d default 7d), the signed callback challenge (type:verification, single-use 64-hex) that must pass before any mutation, the {eventId, name, timestamp, data, cursor} wire envelope, webhook delivery as Standard Webhooks (whsec_ secrets 24-64 bytes, v1 signatures, 10-minute dual-sign rotation window), the delivery guarantees (one event per POST, 256 KiB clamp to {summary, subject}, 2xx = ack, exponential backoff bounded to 5 attempts, never retry 410/413), and the durable outbox that makes delivery at-least-once across restarts. EVENT is transport-neutral; this AIP also fixes its first binding, mcp-events/v1: three native JSON-RPC methods (events/list, events/subscribe, events/unsubscribe) on the authenticated MCP endpoint, the events:{} capability at initialize, and a public MCP 2026-07-28 events origin (POST /mcp/events/<secret>). The binding also carries the MCP Events extension (io.modelcontextprotocol/events, protocol 2026-07-28): events/poll over a durable journal, events/stream (SSE push with notifications/events/*), the official -32023..-32027 error codes and the Mcp-Name header. It fills AIP-60's frozen webhook target kind with its delivery contract and does not touch the inbound inbox path. There is no EVENT.md file."
 aip: 76
-status: Draft
+status: Stable
 type: Schema
 created: 2026-11-21
 author: Jeremy André <jeremy@agentik.net>
@@ -10,6 +10,8 @@ requires: [1, 60]
 discussions-to: https://github.com/agentproto/agentproto/discussions
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/mcp-server
 layer: host
+version: 1.0.0
+updated: 2026-12-11
 ---
 
 | Field | Value |
@@ -17,7 +19,8 @@ layer: host
 | AIP | 76 |
 | Title | EVENT (event/v1): host event subscriptions and signed webhook delivery, with the mcp-events/v1 binding |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
-| Status | Draft |
+| Status | Stable |
+| Version | 1.0.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-60](/docs/aip-60) (SENTINEL: the store, providers, subjects, and the frozen `webhook` target kind this AIP gives a delivery contract) |
 | Composes with | [AIP-32](/docs/aip-32) (MCP driver: the client side of the same protocol family), [AIP-46](/docs/aip-46) (SESSION: subscriptions created from a session reach the host surface through the same session primitives) |
@@ -872,3 +875,9 @@ the implementation's deviation list.
 - Upstream: OpenAI "MCP Events – plugins" page (the wire contract the
   `mcp-events/v1` binding profiles); Standard Webhooks 1.0 (signature
   format); RFC 8785 (JCS, subscription identity)
+
+## Revision history
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.0 | 2026-12-11 | Promoted to Stable. |
