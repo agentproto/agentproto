@@ -377,9 +377,11 @@ behaviors:
   silently changes how the agent is treated (for example, its
   escalation route). A host MAY offer an operator override that loads
   the agent with that behaviour disabled, and says so.
-- A block composes like the rest of the manifest: `extends` merges it
-  key by key (child leaves win), and a block MAY be written as
-  `inline | ref | file`.
+- A block is written inline. Under `extends`, blocks merge key by key:
+  for objects, child leaves win; an array is replaced as a whole by the
+  child's, never concatenated. Referencing a shared block by `ref` or
+  `file` is left to a later revision, since an inline block and a ref
+  form would otherwise be indistinguishable in the schema.
 - A behaviour that must hold whatever the manifest says (a host-wide
   floor) is host configuration, not a `behaviors` entry. The AIP that
   owns the key says which of its values an agent, or its author, may
@@ -459,6 +461,7 @@ interface AgentDefinition {
 
   tags?:          string[]
   metadata?:      Record<string, unknown>
+  behaviors?:     Record<string, Record<string, unknown>>  // draft amendment, keyed by spec id
 }
 
 type ToolItem = ToolRef | { kind: "mcp"; server: string; allow?: string[]; deny?: string[] }
