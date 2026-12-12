@@ -400,6 +400,14 @@ routing, because the key names the subject.
 - Receipts are kept per `(dedupeKey, ordinal)`. The restart rule is
   unchanged: a restart MUST NOT re-announce a presentation whose receipt
   is already kept.
+- This replaces "one `dedupeKey`" by "one `(dedupeKey, ordinal)`" in
+  §Dedupe and in Conformance item 5; a message without `ordinal` reads
+  exactly as before.
+- `close` gains an OPTIONAL third argument, the ordinal of the
+  presentation to close, and the outcome `superseded`:
+  `close?(dedupeKey, outcome, ordinal?)`. Without `ordinal`, `close`
+  retires every presentation of the subject on that adapter, as
+  before.
 - The floor applies to each presentation: an ask that is re-presented
   still ends with `delivered`, `deferred` or a `reach:undelivered` event.
 - Whether and when to re-present is the producer's policy, never this
@@ -426,10 +434,11 @@ The kinds named so far:
 | `permission` | `permission:<id>` | The host's permission registry. | Host choice. |
 | `question` | `question:<id>` | The producer's question judge: it validates the option against the options the ask offered, records the answer with the answering channel and actor, and refuses with a named refusal otherwise. | Host choice. |
 | `run-input` | `run-input:<id>` | The run engine that parked the step awaiting input ([AIP-58](/docs/aip-58) `input-required`): the answer is applied as the step's input. | Host choice. |
-| `session-input` | `session-input:<sessionId>` | The session itself ([AIP-46](/docs/aip-46)): the answer is delivered as the human's next input to a session whose harness raised an `agent-prompt`. | Host choice. |
+| `session-input` | `session-input:<promptId>` | The session itself ([AIP-46](/docs/aip-46)): the answer is delivered as the human's next input to a session whose harness raised an `agent-prompt`. `<promptId>` names one prompt (host-generated, unique per prompt), so two prompts of the same session are two subjects. | Host choice. |
 
 - `approval`, `permission` and `question` are the subjects this AIP
-  already named; `run-input` and `session-input` are new. A host MAY
+  already named; `run-input` and `session-input` are new and are
+  **draft** (not yet in the reference implementation). A host MAY
   register further kinds (for example a remote task waiting on input)
   by configuration; it MUST NOT reuse a prefix for two kinds.
 - A key whose prefix is not registered is refused `unknown_subject`; a
@@ -442,7 +451,9 @@ The kinds named so far:
   signed, but a host that keeps an AIP-7 audit chain SHOULD append it
   there (AIP-81 names the action for the questions its ledger holds).
 
-#### Option labels
+#### Option labels (draft)
+
+Not yet in the reference implementation.
 
 `ask.options` are ids, which is what an answer carries. A producer that
 wants the human to read something other than the id adds OPTIONAL
@@ -471,9 +482,14 @@ declares support for them:
 | `snooze:<id>` | "Ask me again later." `<id>` names one of a small set of discrete delays configured in the host (for example `tomorrow`, `3d`, `1w`); an answer carries an option id, never a free parameter. The judge schedules the next presentation; it does not decide the subject. |
 | `drop` | "I no longer want to be asked." The judge withdraws the ask; it does not decide the subject in either direction. For an approval, the judge cancels it (AIP-7), it never denies it. |
 
-- Producers MUST NOT use these ids for their own options, and a host
-  MUST refuse an ask that offers `snooze:*` or `drop` for a subject whose
-  judge does not support them (`unknown_option` on the answer).
+- The reservation applies only to subject kinds whose registry entry
+  declares support for them: for those kinds, a producer's own options
+  MUST NOT use these ids. Options of other kinds are unchanged, so an
+  existing producer whose own option happens to be `drop` stays valid.
+- A host MUST NOT offer `snooze:*` or `drop` on an ask whose subject
+  kind does not support them. An answer that carries one of them for
+  such a subject is refused `unknown_option`, leaving the subject
+  pending.
 - They are offered in addition to the subject's own options and never
   replace them. An adapter with few actions (`actions` capability) SHOULD
   keep the subject's own options and then these, in this order.
@@ -625,4 +641,4 @@ named refusals).
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
-| 1.1.0 | 2026-12-11 | Amendment for [AIP-81](/docs/aip-81): re-presentation of an ask (`ordinal`, close of the previous presentation), the subject registry with the `run-input` and `session-input` kinds, optional option `labels`, reserved option ids `snooze:<id>` and `drop`. Additive. |
+| 1.1.0 | 2026-12-11 | Amendment for [AIP-81](/docs/aip-81): re-presentation of an ask (`ordinal`, `close` by ordinal with outcome `superseded`), the subject registry, reserved option ids `snooze:<id>` and `drop` scoped to kinds that support them. Implemented in the reference. Draft parts, not yet implemented: the `run-input` and `session-input` kinds and option `labels`. Additive. |
