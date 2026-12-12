@@ -96,9 +96,9 @@ interface Corpus {
   id: string                    // stable slug, e.g. "support-chats"
   source: {
     /** Reuses the shape of an AIP-61 endpoint registration. The connector
-     *  slugs here (file, object-store, database, ...) are this AIP's own:
-     *  AIP-61 connectors are inference-protocol adapters and are not
-     *  changed. `baseUrl` is optional for a local `file` connector. */
+     *  slugs here are this AIP's own (see "Connectors"): AIP-61 connectors
+     *  are inference-protocol adapters and are not changed. `baseUrl` is
+     *  optional for a local `file` connector. */
     connector: string
     baseUrl?: string
     auth?: { scheme: "bearer" | "none"; tokenRef?: string }  // never a secret inline
@@ -120,6 +120,31 @@ Data classes, ordered from least to most restricted:
   corpus); readable inside the host, sent out only where rights allow.
 - `personal`: relates to identifiable people; the strictest class. A
   `personal` corpus MUST carry `basis`.
+
+**Connectors.** This AIP defines three source connectors, minimally, and
+does not wait for an AIP-61 revision: AIP-61 connectors are inference
+adapters, and a data source needs none of their request or streaming
+semantics. A host that implements `dataset/v1` MUST support `file` and MAY
+support the others.
+
+- `file`: a local path or glob; `baseUrl` absent.
+- `object-store`: a prefix under `baseUrl` of an object store reached over
+  HTTPS.
+- `database`: a table or query selector in `path`, over a `baseUrl`.
+
+A connector is read-only: it reads rows and never writes to the source. A
+snapshot records what it read in `selector` (§4), and the dataset
+fingerprint (§2) is what pins the result, so a source that changes later
+cannot change a dataset. Other connector slugs are allowed, but a host
+SHOULD refuse a corpus whose connector it does not implement rather than
+guess. A later AIP-61 revision MAY generalise the connector notion; this
+AIP then adopts it without changing the corpus shape.
+
+**One class per corpus and per dataset.** A corpus and a dataset each
+carry a single `dataClass`; rights are not tracked per row. A dataset that
+mixes rows from corpora of different classes takes the most restricted
+class (the meet, §5). A producer that needs a looser class for part of the
+rows builds a separate dataset from the looser corpus alone.
 
 A corpus declaring `licence: unknown` with `dataClass: open` is invalid and
 MUST be rejected; an `unknown` licence is `restricted` at best. Licences
@@ -183,10 +208,24 @@ reserved:
   corpus). A host MUST check this when it builds or registers a dataset, by
   row `id` and by **row fingerprint** (the SHA-256 of the row's canonical
   line without its `split`). Near-duplicates are not caught by exact
-  hashes; see Open questions.
+  hashes; a host SHOULD also check them (see "Near-duplicates" below).
+
+- `calibration`: reserved, and optional. Rows a consumer may use to fit a
+  calibration (for example the confidence calibration of an
+  [AIP-65](/docs/aip-65) ladder), kept apart from `train` and `golden`. This
+  AIP gives it no behaviour beyond the name: a `calibration` row follows the
+  same lineage check as `eval` (it MUST NOT also appear in `golden`).
 
 Other split names are allowed. A dataset MAY have only some of the reserved
 splits.
+
+**Near-duplicates.** Exact `id` and row-fingerprint checks miss a row that
+was lightly edited (whitespace, casing, a changed number). A host SHOULD
+also flag near-duplicates between `golden` and `train` in a lineage, with a
+similarity method of its choice (normalised-text hashing, shingling,
+embedding distance), and SHOULD record the method and threshold it used.
+This is RECOMMENDED and non-normative: the method is not specified and a
+host is not required to implement it to claim `dataset/v1`.
 
 **Stable references.** Consumers address a dataset as
 `ds:sha256:<hex>`, optionally with a split: `ds:sha256:<hex>#eval`. A host
@@ -334,6 +373,23 @@ a silent widening. A refusal is an explicit result (`egress-refused`),
 never a fallback to a different recipient. For any read or send made by a session bound with the AIP-61
 `privacy: local-only` profile, the effective `maxExposure` is `local`.
 
+**Deleting a corpus row.** When a row is removed from a corpus (a deletion
+request, a withdrawn consent), a host MUST:
+
+1. find every dataset whose provenance leads to that corpus and which
+   contains the row (by row `id` or row fingerprint) and mark it
+   **invalidated**: it MUST NOT be resolved for new reads or sends, and
+   resolving it returns a refusal naming the invalidation;
+2. invalidate, transitively, every dataset derived from an invalidated one;
+3. mark every [AIP-65](/docs/aip-65) evaluation record whose dataset
+   fingerprint is invalidated as **stale**: the record is kept, with its
+   fingerprint and score, but a host MUST NOT present it as current and
+   SHOULD say why.
+
+Rebuilding without the row yields a new fingerprint and a new dataset; it
+never repairs an invalidated one in place. Artefacts already derived from
+the rows (trained weights, caches) are flagged, not silently kept.
+
 **Retention.** `maxDays` counts from the dataset's `createdAt`. At expiry the
 host deletes the rows (`delete`) or holds them and flags them for a human
 decision (`review`). Fingerprints, provenance and counts MAY be kept after
@@ -443,8 +499,12 @@ names the `golden` split of the dataset the view produced (say `ds:sha256:cc33�
   wholesale (it describes, it does not freeze or gate egress); an
   executable view language (cannot be hashed or replayed safely); modelling
   rights as an AIP-53 access class only (read access, but not egress).
-  Alignment with an existing machine-readable dataset metadata vocabulary is
-  worth doing for the descriptive fields, and is left to a later revision.
+  An existing machine-readable dataset metadata vocabulary is mapped for the
+  descriptive fields in an informative annex (Annex A), not made normative.
+- **Per-row rights, not adopted.** A class per row would let a dataset be
+  both loose and strict, but every consumer would then have to filter before
+  every send, and one missed filter is a leak. One class per dataset with
+  the meet for a mix is simpler to check.
 
 ## Reference Implementation
 
@@ -477,8 +537,9 @@ shape without altering what an inference connector is.
   store that returns rows with a different hash is refused.
 - **Personal data.** A `personal` corpus requires a stated basis and a
   local-only default ceiling. Retention applies to copies, caches and
-  derived datasets alike; deleting a corpus row obliges the host to flag
-  derived datasets that contain it.
+  derived datasets alike; deleting a corpus row obliges the host to
+  invalidate derived datasets that contain it and to mark dependent
+  evaluations stale (§5, "Deleting a corpus row").
 - **Secrets.** Connector `auth` is a reference, never a value; rows are
   redacted in audit entries (counts and fingerprints, not content).
 - **Prompt injection.** Rows are data. A row's text MUST NOT be able to alter
@@ -487,22 +548,13 @@ shape without altering what an inference connector is.
 
 ## Open questions
 
-1. Should connectors for non-inference sources (file, object store,
-   database) be specified here, or in an AIP-61 revision that widens the
-   connector notion?
-2. Is a three-level data class enough, or do hosts need an extensible list
-   with a declared order?
-3. Row-level rights: should one dataset allow rows of mixed classes, with
-   the dataset class as the meet, or must a dataset be uniform?
-4. Should near-duplicate leakage checks (not exact hashes) be normative?
-5. A deletion request on a corpus row: how far must a host trace and
-   invalidate derived datasets, and what does a dependent evaluation report?
-6. Should an evaluation's score record be a signed attestation, so a third
-   party can check "this score, on these rows"?
-7. Mapping descriptive fields to an existing machine-readable dataset
-   metadata vocabulary: normative or informative?
-8. Should `train`/`eval`/`golden` be extended with a reserved `calibration`
-   split for AIP-65 calibration data?
+1. **Signed evaluation attestation.** Should an evaluation's result be a
+   signed attestation ("this score, on these rows, by this host") so that a
+   third party can verify it? It is out of scope for v1: it needs a key and
+   trust model that this AIP does not define. Recommendation: keep it out of `dataset/v1`, and specify it as a
+   separate AIP once a reference implementation shows which fields a verifier
+   needs. The fingerprint recorded in the evaluation (§6) is the hook it
+   would sign.
 
 ## See also
 
@@ -510,3 +562,26 @@ shape without altering what an inference connector is.
   [AIP-65 DECISION](/docs/aip-65) (exposure classes, labelled datasets,
   evaluation), [AIP-15 WORKFLOW](/docs/aip-15), [AIP-7 GOVERNANCE](/docs/aip-7),
   [AIP-53 APP](/docs/aip-53).
+
+## Annex A: alignment with Croissant (informative)
+
+This annex is informative. Nothing in it changes conformance.
+[Croissant](https://github.com/mlcommons/croissant) (MLCommons, version 1.1)
+is a JSON-LD vocabulary for describing machine-learning datasets. A host MAY
+export a `Dataset` or `Corpus` as a Croissant description for discovery.
+The mapping of descriptive fields is approximate:
+
+| `dataset/v1` | Croissant 1.1 |
+|---|---|
+| `Corpus.id`, `Dataset.name` | `name` |
+| `licence` | `license` |
+| `rowSchema` | `recordSet` and its `field` entries |
+| `source` (connector, `baseUrl`, `path`) | `distribution` (`FileObject`, `FileSet`) |
+| `provenance` | `prov:wasDerivedFrom` and related provenance terms |
+| `splits` | a `recordSet` split, as Croissant defines splits |
+| `fingerprint` | `sha256` on the distribution |
+
+Croissant has no equivalent of the egress ceiling, the data class, the
+`golden` immutability rule or the view, so those fields have no mapping and
+are not exported. The AIP-83 document stays the source of truth.
+
