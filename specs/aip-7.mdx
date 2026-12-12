@@ -929,13 +929,24 @@ about who is told:
   (`approval_not_pending`); an existing decision and its signature are
   never altered by a cancel.
 
-## The 2026-12-11 follow-up amendment (draft)
+## The 2026-12-11 follow-up amendment
 
-This amendment makes three changes that a durable follow-up ledger needs
-(see the proposed FOLLOW-UP AIP, agentproto/agentproto#237): an approval
-can outlive the session that asked for it, its expiry is an event and not
-only a lazy status flip, and the human's non-decisions on a wait are
-audited. A host that does not implement it behaves exactly as before.
+This amendment (version 1.1.0) makes two changes that a durable
+follow-up ledger ([AIP-81](/docs/aip-81)) needs, and that are useful
+without it: an approval can outlive the session that asked for it, and
+its expiry can be observed at the instant it happens. A host that does
+not implement it behaves exactly as before.
+
+### Agent identity
+
+In this amendment, the **agent identity** of a session is its
+[AIP-46](/docs/aip-46) operator label (§Operator label), trimmed and
+compared case-insensitively, and only when the session is a root
+session (it has no `parentSessionId`). AIP-46 guarantees that only the
+operator can set that label and that no session can set, change or
+clear it, which is what makes it usable for an authorization rule. A
+session's display `label` is never an agent identity, and a child
+session has none. AIP-81 uses the same definition.
 
 ### Consumption by a later session of the same agent identity
 
@@ -946,13 +957,13 @@ example for idleness). This amendment lets such a request opt in:
 
 - The request record gains OPTIONAL `consumableByAgent` (boolean,
   default `false`) and, in `requestedBy`, OPTIONAL `agentId`: the
-  identity of the agent whose session made the request. The host MUST
-  fill `agentId` from the session's attested identity at request time,
+  agent identity of the session that made the request. The host MUST
+  fill `agentId` from that session's agent identity at request time,
   never from a caller-supplied value, and MUST reject `consumableByAgent:
   true` when it cannot name an agent identity.
 - When `consumableByAgent` is `true`, rule 1 of Consume becomes: the
-  caller is the requesting session, **or** a session whose attested
-  agent identity equals `requestedBy.agentId`, **or** the operator that
+  caller is the requesting session, **or** a session whose agent
+  identity equals `requestedBy.agentId`, **or** the operator that
   made the request. Any other caller is refused `not_requester`.
 - Nothing else changes: the status MUST be `approved`, the supplied
   payload MUST hash to `payloadHash`, consumption happens once and
@@ -964,50 +975,37 @@ example for idleness). This amendment lets such a request opt in:
 The widening is bounded by identity, not by session: a different agent,
 or a session that merely knows the id, still cannot consume the request.
 
-### `expired` is emitted at the expiry instant
+### Expiry is observable at the expiry instant
 
-§Lifecycle lets a host expire a request lazily on the next read. The
-status MAY still be flipped lazily, but lazy flipping can no longer be
-the only mechanism, because a consumer that waits on the request (a
-follow-up, a session parked on `approval_wait`) would otherwise learn of
-the expiry only when something happens to read it. A host conforming to
-this amendment:
+§Lifecycle lets a host expire a request lazily on the next read. A
+consumer that waits on the request (a follow-up, a session parked on
+`approval_wait`) would then learn of the expiry only when something
+happens to read it. This amendment closes that gap from both sides:
 
-- MUST, at `expiresAt` of a `pending` request, move it to `expired` and
-  emit an `approval:expired` event (session bus), and MUST append an
-  `audit-event` with action `approval:expired`, subject
-  `{ kind: "approval", ref: <id> }`, no signature;
-- MUST arm that timer again after a restart, and for a request whose
-  `expiresAt` passed while the host was down MUST emit the event once,
-  at startup, not in a burst per request beyond what the host's normal
-  event rate allows;
-- MUST emit it at most once per request, and MUST NOT emit it for a
-  request that was decided or cancelled before `expiresAt`;
-- SHOULD `close` the announcing REACH message with outcome `expired`
+- A host SHOULD, at `expiresAt` of a `pending` request, move it to
+  `expired`, emit an `approval:expired` event (session bus), and append
+  an `audit-event` with action `approval:expired`, subject
+  `{ kind: "approval", ref: <id> }`, no signature. It then MUST arm that
+  timer again after a restart; for a request whose `expiresAt` passed
+  while the host was down, it MUST emit the event exactly once after
+  startup, and MAY spread many such events over time rather than emit
+  them in one burst. It MUST emit the event at most once per request,
+  never for a request decided or cancelled before `expiresAt`, and
+  SHOULD `close` the announcing REACH message with outcome `expired`
   at the same instant.
+- A consumer that needs the instant MUST NOT rely on lazy expiry. Unless
+  the host states that it emits `approval:expired` at the instant, the
+  consumer arms its own timer at `expiresAt` (AIP-81's ledger does).
+- Whether expiry is eager or lazy, `approval:expired` is emitted once,
+  when the status flips.
 
-A consumer that needs the instant therefore does not have to arm a
-timer of its own; one that wants defence in depth MAY.
+### Audit actions from other AIPs
 
-### Snooze, drop and question answers are audit events
-
-A wait (a record of the FOLLOW-UP AIP) can be answered by the human with
-something other than the decision on its subject: a delay, or a drop.
-These are human acts that change what the system does next, and they are
-part of the chain:
-
-| Action | Subject | `input` carries |
-|---|---|---|
-| `wait:snoozed` | `{ kind: "wait", ref: <id> }` | the wait id, the delay option, the resulting `snoozedUntil`, the answering channel and actor |
-| `wait:dropped` | `{ kind: "wait", ref: <id> }` | the wait id, the answering channel and actor, and the subject's own ref |
-| `question:answered` | `{ kind: "question", ref: <id> }` | the question id, the chosen option id, the answering channel and actor |
-
-- Each is appended to the same hash-chained audit log as approve and
-  deny, and carries no signature: none is a decision on an approval.
-- A drop whose wait has an approval as its subject also cancels that
-  approval, and so also appends `approval:cancelled` (never a deny).
-- An agent MUST NOT be able to append these events: like the decision,
-  they exist only because a human answered through a declared channel.
+The audit log accepts action strings this AIP does not list. An AIP
+that records human acts in the chain (for example [AIP-81](/docs/aip-81),
+for the snooze, drop and answers of its waits) names its own actions;
+they follow the rules of §Binding to `signature` and `audit-event`, and
+carry no signature unless they are decisions on an approval.
 
 ### Backward compatibility of this amendment
 
@@ -1015,6 +1013,12 @@ All additions are optional fields and new event or action names. A
 request without `consumableByAgent` is consumed exactly as before, an
 older consumer treats `approval:expired` as an unknown event, and a
 verifier walking the chain meets only new action strings.
+
+The reference implementation (`agentproto/ts`) ships
+`consumableByAgent` in the approval engine. Its engine still expires
+lazily and emits `approval:expired` when the status flips; the
+follow-up ledger arms its own timer at `expiresAt`, as the consumer
+rule above requires.
 
 ## Rationale
 
@@ -1167,4 +1171,4 @@ Threats:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
-| 1.1.0 | 2026-12-11 | Follow-up amendment (draft): approvals consumable by a later session of the same agent identity; `approval:expired` emitted at the expiry instant; snooze, drop and question answers as audit events. |
+| 1.1.0 | 2026-12-11 | Follow-up amendment: agent identity (AIP-46 operator label of a root session); approvals consumable by a later session of the same agent identity; expiry observable at the instant (eager emission SHOULD, consumers never rely on lazy expiry); audit actions named by other AIPs. |
