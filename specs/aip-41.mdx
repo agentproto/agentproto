@@ -623,9 +623,19 @@ purpose: { ref: "<AIP-54 ref>" }    # the record this routine exists for
 - **`expires_at`** and **`max_runs`** end any routine: no fire happens
   after `expires_at`, nor after `max_runs` fires (fires that ended in
   failure count). When both are present, the first reached wins.
-- A routine that is complete or ended is **disabled, not deleted**
-  (`enabled: false` with a recorded reason, history kept), so that it
-  can be inspected and, by its owner, re-enabled with new bounds.
+- A routine that is complete or ended is **ended, not deleted**. Ended
+  is host state, not the `enabled` field: the host stops firing it,
+  keeps its history, and records `ended: { at, reason }` with reason
+  `fired` (a `kind: at` routine fired, or its instant passed),
+  `expired` (`expires_at` reached) or `max-runs`. `enabled` keeps the
+  value a person set (§Routine sources). Changing the bounds
+  (`expires_at`, `max_runs`, `at`) in the file clears the ended state
+  if the new bounds allow a fire.
+- Edge cases: a fire counts when it starts, and retries of one fire
+  are the same fire (§Retry); `expires_at` before `at` means the
+  routine never fires; `max_runs` on `kind: at` is redundant and
+  allowed; a missed fire whose catch-up would happen after `expires_at`
+  is dropped.
 - **`purpose`** is an AIP-54 ref to the record the routine exists for.
   This AIP gives the ref no meaning; a host MAY retire the routine when
   that record closes, and MAY require a `purpose`, an `expires_at` or a
