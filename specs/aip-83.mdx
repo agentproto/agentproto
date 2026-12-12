@@ -1,12 +1,13 @@
 ---
 title: "AIP-83: DATASET (dataset/v1): corpora, frozen datasets, views, and data rights"
-description: "Names the dataset as a first-class, versioned object. Fixes the corpus (a source reached through an AIP-61 connector, a licence, a data class), the dataset (a selection frozen by a sha256 fingerprint, with named splits train, eval and golden and a provenance record), the view (a declarative filter, template and weighted mix that yields a new frozen dataset), and the rights (read access, an egress ceiling per recipient, retention, and a data class that only ever rises). An AIP-65 evaluation names its dataset by fingerprint."
+description: "Names the dataset as a first-class, versioned object. Fixes the corpus (a source read through a read-only connector whose credentials are AIP-61's ConnectorAuth, a licence, a data class, default rights), the dataset (rows frozen by a sha256 fingerprint over a canonical form with test vectors, named splits train, eval and golden, a provenance record, and a lineage check that keeps golden rows out of training), the view (a declarative filter, template, deduplication, seeded weighted mix and split assignment that yields a new frozen dataset), and the rights (read access, an egress ceiling per recipient, an absolute retention instant, and a data class that only ever rises, widened only through AIP-7 approvals). An AIP-65 evaluation names its dataset by fingerprint; the AIP-65 amendments this needs are listed."
 aip: 83
 status: Draft
 type: Schema
 created: 2026-12-12
 author: AIP contributors
-requires: [1, 65]
+requires: [1, 7, 61, 65]
+discussions-to: https://github.com/agentproto/agentproto/discussions
 layer: host
 ---
 
@@ -17,8 +18,9 @@ layer: host
 | Author | AIP contributors |
 | Status | Draft |
 | Type | Schema |
-| Requires | [AIP-1](/docs/aip-1) (process), [AIP-65](/docs/aip-65) (DECISION: the exposure classes an egress ceiling is checked against, and the labelled dataset an evaluation reads) |
-| Composes with | [AIP-61](/docs/aip-61) (INFERENCE-ENDPOINT: a corpus source reuses the shape of its connector registration, `{connector, baseUrl, auth?}`, and the `local-only` privacy profile bounds egress), [AIP-15](/docs/aip-15) (WORKFLOW: a view can run as a step), [AIP-7](/docs/aip-7) (GOVERNANCE: approval of an egress widening), [AIP-53](/docs/aip-53) (APP: access classes for who may read) |
+| Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approvals that put a widening grant in force, canonical JSON), [AIP-61](/docs/aip-61) (INFERENCE-ENDPOINT: `ConnectorAuth` for a corpus source, and the `local-only` privacy profile that bounds egress), [AIP-65](/docs/aip-65) (DECISION: the exposure classes an egress ceiling is checked against, and the labelled dataset an evaluation reads) |
+| Amends (see [Required amendments](#required-amendments)) | AIP-65 |
+| Composes with | [AIP-15](/docs/aip-15) (WORKFLOW: a tool step that produces a dataset) |
 | Created | 2026-12-12 |
 | Reference implementation | none published yet (see [Reference Implementation](#reference-implementation)) |
 
@@ -28,14 +30,15 @@ Agents are trained, tuned, evaluated and calibrated on data, and each
 product keeps that data in its own folder with its own idea of "which
 version", "which part is held out" and "who may see it". DATASET fixes four
 objects once. A **corpus** says where rows come from and under what terms.
-A **dataset** is a frozen selection of rows, named by the sha256 of its
-content, with named **splits** (`train`, `eval`, `golden`) and a provenance
-record. A **view** is a declarative transformation (filter, template, mix with
-weights) from datasets to a new dataset. **Rights** say who may read a
-dataset, to which recipients it may be sent, how long it is kept, and what
-class of data it is; the class of a derived dataset is never looser than its
-inputs. An [AIP-65](/docs/aip-65) evaluation refers to its dataset by
-fingerprint, so a score always names the exact rows it was measured on.
+A **dataset** is a frozen selection of rows, named by the sha256 of a
+canonical form of its content, with named **splits** (`train`, `eval`,
+`golden`) and a provenance record. A **view** is a declarative
+transformation (filter, template, deduplication, seeded weighted mix, split
+assignment) from datasets to a new dataset. **Rights** say who may read a
+dataset, to which recipients it may be sent, until when it is kept, and
+what class of data it is; the class of a derived dataset is never looser
+than its inputs. An [AIP-65](/docs/aip-65) evaluation refers to its dataset
+by fingerprint, so a score always names the exact rows it was measured on.
 
 ## Motivation
 
@@ -54,7 +57,7 @@ fingerprint, so a score always names the exact rows it was measured on.
   examples" is how most tuning data is built. Without a declarative form it
   cannot be re-run, diffed or audited.
 
-[AIP-65](/docs/aip-65) already keeps a labelled dataset file for evaluating a
+[AIP-65](/docs/aip-65) already reads a labelled dataset file to evaluate a
 ladder, and [AIP-61](/docs/aip-61) already names a connector. Neither says
 what a dataset *is*, how it is versioned, or who may send it where. This AIP
 is that missing object; it does not train, serve or judge anything.
@@ -63,25 +66,30 @@ is that missing object; it does not train, serve or judge anything.
 
 1. **Content addresses the dataset.** A dataset is its fingerprint. A name is
    a label pointing at fingerprints; it never replaces one.
-2. **Frozen, never edited.** Any change to rows or split assignment yields a new fingerprint and a new dataset. History is a chain of
-   provenance, not a mutable file.
+2. **Frozen, never edited.** Any change to rows or split assignment yields a
+   new fingerprint and a new dataset. History is a chain of provenance, not a
+   mutable file.
 3. **Rights only tighten downstream.** A derived dataset is at least as
    restricted as its most restricted input. Loosening is an explicit,
-   recorded act, never a side effect of a view.
-4. **Egress is checked, not assumed.** A dataset leaves the host only toward a
-   recipient its ceiling allows, checked at every send, as
+   approved and recorded act, never a side effect of a view.
+4. **Egress is checked, not assumed.** Rows leave the host only toward a
+   recipient the dataset's ceiling allows, checked at every send, as
    [AIP-65](/docs/aip-65) §6 does for judges.
 5. **Declarative views.** A view is data, not code, so it can be hashed,
-   diffed and replayed. Code that cannot be declared is a tool step that
-   produces a dataset, not a view.
+   diffed and replayed, and every choice it makes is fixed by this document.
+   Code that cannot be declared is a tool step that produces a dataset, not a
+   view.
 6. **Small surface.** No storage engine, no training format, no scoring.
-   Rows are opaque to this AIP beyond a declared schema reference.
+   Beyond being JSON objects with a string `id`, rows are opaque to this AIP.
 
 ## Specification
 
 Identifiers: `dataset/v1` is the schema string on every document below.
-`sha256:<hex>` is the lowercase hex SHA-256 of the canonical form defined
-in §2.
+`sha256:<hex>` is the lowercase hex SHA-256 of the canonical bytes defined
+in §2. **Canonical JSON** in this AIP is the JSON Canonicalization Scheme
+(JCS, [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)), UTF-8 encoded,
+with no trailing newline; for pure JSON values it is the same byte string as
+the canonical JSON of [AIP-7](/docs/aip-7).
 
 ### 1. Corpus
 
@@ -95,13 +103,9 @@ interface Corpus {
   kind: "corpus"
   id: string                    // stable slug, e.g. "support-chats"
   source: {
-    /** Reuses the shape of an AIP-61 endpoint registration. The connector
-     *  slugs here are this AIP's own (see "Connectors"): AIP-61 connectors
-     *  are inference-protocol adapters and are not changed. `baseUrl` is
-     *  optional for a local `file` connector. */
-    connector: string
-    baseUrl?: string
-    auth?: { scheme: "bearer" | "none"; tokenRef?: string }  // never a secret inline
+    connector: string           // "file" | "object-store" | "database" | other
+    baseUrl?: string            // absent for a local `file` connector
+    auth?: ConnectorAuth        // AIP-61 "Connectors"; a reference, never a secret
     path?: string               // location inside the source (prefix, table, glob)
   }
   rowSchema?: string            // URI or id of the row schema; opaque here
@@ -110,6 +114,14 @@ interface Corpus {
   /** Free text: who collected the rows, on what basis (consent, public
    *  availability, contract). Required when dataClass is "personal". */
   basis?: string
+  /** Rights a snapshot of this corpus starts from (§5). */
+  rights?: CorpusRights
+}
+
+interface CorpusRights {
+  read?: { principals: string[] | "host" }      // default "host"
+  egress?: Egress                                 // default: the class default (§5)
+  retention?: { maxDays: number; onExpiry: "delete" | "review" }  // default: none
 }
 ```
 
@@ -118,39 +130,42 @@ Data classes, ordered from least to most restricted:
 - `open`: publishable; no restriction beyond the licence.
 - `restricted`: not public (a customer's, an employer's, a licensed
   corpus); readable inside the host, sent out only where rights allow.
-- `personal`: relates to identifiable people; the strictest class. A
-  `personal` corpus MUST carry `basis`.
+- `personal`: relates to identifiable people; the strictest class.
 
-**Connectors.** This AIP defines three source connectors, minimally, and
-does not wait for an AIP-61 revision: AIP-61 connectors are inference
-adapters, and a data source needs none of their request or streaming
-semantics. A host that implements `dataset/v1` MUST support `file` and MAY
-support the others.
+A host MUST reject a corpus (`corpus-invalid`) that declares `dataClass:
+personal` without `basis`, that declares `licence: unknown` with `dataClass:
+open` (an `unknown` licence is `restricted` at best), or whose
+`rights.egress.maxExposure` is above the default ceiling of its class (§5):
+widening applies to a dataset, never to a corpus. Licences inform audit and
+display; this AIP does not decide their mutual compatibility.
 
-- `file`: a local path or glob; `baseUrl` absent.
-- `object-store`: a prefix under `baseUrl` of an object store reached over
-  HTTPS.
+**Connectors.** `source` has the shape of an [AIP-61](/docs/aip-61)
+connector registration, `{connector, baseUrl, auth?}`, plus a `path`, and
+its `auth` is AIP-61's `ConnectorAuth` unchanged: a scheme and a reference to
+a secret, never the secret's value. The connector slugs are this AIP's own:
+AIP-61 connectors are inference-protocol adapters, and a data source needs
+none of their request or streaming semantics. This AIP defines three, and a
+host that implements `dataset/v1` MUST support `file`; it MAY support the
+others.
+
+- `file`: a local path or glob in `path`; `baseUrl` absent.
+- `object-store`: a prefix in `path` under `baseUrl`, an object store reached
+  over HTTPS.
 - `database`: a table or query selector in `path`, over a `baseUrl`.
 
 A connector is read-only: it reads rows and never writes to the source. A
-snapshot records what it read in `selector` (§4), and the dataset
-fingerprint (§2) is what pins the result, so a source that changes later
-cannot change a dataset. Other connector slugs are allowed, but a host
-SHOULD refuse a corpus whose connector it does not implement rather than
-guess. A later AIP-61 revision MAY generalise the connector notion; this
-AIP then adopts it without changing the corpus shape.
+snapshot records what it read in its `selector` (§4), and the dataset
+fingerprint (§2) pins the result, so a source that changes later cannot
+change a dataset. Other connector slugs are allowed; a host SHOULD refuse
+(`connector-unsupported`) a corpus whose connector it does not implement
+rather than guess. A later AIP-61 revision MAY generalise the connector
+notion; this AIP then adopts it without changing the corpus shape.
 
 **One class per corpus and per dataset.** A corpus and a dataset each
-carry a single `dataClass`; rights are not tracked per row. A dataset that
-mixes rows from corpora of different classes takes the most restricted
-class (the meet, §5). A producer that needs a looser class for part of the
-rows builds a separate dataset from the looser corpus alone.
-
-A corpus declaring `licence: unknown` with `dataClass: open` is invalid and
-MUST be rejected; an `unknown` licence is `restricted` at best. Licences
-inform audit and display; this AIP does not decide their mutual
-compatibility. `auth` carries a reference to a secret, never the
-value, the same discipline as [AIP-61](/docs/aip-61) connectors.
+carry a single `dataClass`; rights are not tracked per row or per split. A
+dataset that mixes rows from corpora of different classes takes the most
+restricted class (the meet, §5). A producer that needs a looser class for
+part of the rows builds a separate dataset from the looser corpus alone.
 
 ### 2. Dataset
 
@@ -160,79 +175,194 @@ A **dataset** is a frozen selection of rows.
 interface Dataset {
   schema: "dataset/v1"
   kind: "dataset"
-  fingerprint: string           // "sha256:<hex>" of the canonical content
+  fingerprint: string           // "sha256:<hex>" of the canonical bytes
   name?: string                 // mutable label; NOT part of identity
   rows: number
   rowSchema?: string
-  splits: Record<string, number>  // split name -> row count; keys below
-  rights: Rights                // §5; derived, see "Derivation"
+  splits: Record<string, number>  // split name -> row count
+  rights: Rights                // §5; this record's rights, see "Records"
   provenance: Provenance        // §4
   createdAt: string             // RFC 3339; NOT part of the fingerprint
+  status?: "active" | "invalidated" | "expired"   // host state; default "active"
 }
 ```
 
-**Canonical content.** The fingerprint is the SHA-256 of the dataset's rows
-serialised as one JSON object per line (JSON Canonical Form,
-[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)), each line carrying its
-`split`, in a deterministic order (sorted by the row's stable `id`, or by the
-canonical line bytes if there is no id), joined by `\n`. `name`, `createdAt`
-and `provenance` and `rights` are not part of the hash: two builds that produce the same
-rows are the same dataset. Rows carry a stable string `id` (unique within the dataset, across splits)
-and, for evaluation, whatever label field the row schema defines; apart from
-`id` and `split`, rows are opaque here. An empty dataset has the fingerprint
-of the empty string. Order does not affect identity.
+**Rows.** A row is a JSON object that MUST be an I-JSON message
+([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)): no duplicate member
+names, strings of valid Unicode, numbers representable as IEEE 754 binary64.
+A row MUST have a member `id` whose value is a non-empty string, unique
+within the dataset across all splits. Every other member is free, including
+one named `split`: a row's split is held outside the row. For evaluation a
+row carries whatever label field its row schema defines (see
+[Required amendments](#required-amendments) for the AIP-65 row). A snapshot
+of a source whose rows have no natural id MUST assign one; using the hex of
+the row fingerprint (below) is RECOMMENDED, and identical rows then collapse
+into one.
+
+Binary content (an image, an audio clip) SHOULD NOT be inlined. A member
+that holds it carries the string `sha256:<hex>` of the bytes (a **blob
+reference**), and the host stores the blob under that digest. The dataset
+fingerprint covers the blob through its digest; a host MUST verify a blob's
+digest whenever it fetches one. Binary content inlined as base64 is, to this
+AIP, a string like any other.
+
+**Canonical bytes.** The fingerprint is `sha256:` followed by the hex
+SHA-256 of these bytes:
+
+1. The **line** of a row is the canonical JSON of the object
+   `{"row": <row>, "split": <split name>}`.
+2. Lines are sorted by the row's `id`, in ascending order of the bytes of
+   its UTF-8 encoding. Since ids are unique, the order is total; the order in
+   which rows were stored or listed does not affect identity.
+3. Lines are joined with a single `\n` (U+000A). There is no trailing
+   newline. A dataset with no rows is the empty byte string.
+
+Strings are hashed as stored: this AIP applies no Unicode normalization.
+`name`, `createdAt`, `status`, `provenance` and `rights` are outside the
+hash: two builds that produce the same rows in the same splits are the same
+dataset.
+
+**Row fingerprint.** The row fingerprint is `sha256:` followed by the hex
+SHA-256 of the canonical JSON of the row with its `id` member removed. It
+does not depend on the id or on the split, so a row copied under a new id or
+into another split keeps its row fingerprint. It is what the lineage check,
+deduplication, sampling and deletion use.
+
+#### Test vectors
+
+The rows used below:
+
+```json
+{"id":"r1","text":"Where is my order?","label":"shipping"}
+{"id":"r2","text":"Cancel my subscription","label":"billing"}
+{"id":"r3","score":1.50,"weight":1e-7,"big":1e21,"n":10.0}
+```
+
+Empty dataset. Canonical bytes: the empty string (0 bytes). Fingerprint:
+`sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+
+One row, `r1` in `train`. Canonical bytes (82 bytes, no trailing newline):
+
+```text
+{"row":{"id":"r1","label":"shipping","text":"Where is my order?"},"split":"train"}
+```
+
+Fingerprint:
+`sha256:9062062df7eafb61f35e00c2ac794ea95cfd03ddeb75e485decb5443a8039f8d`.
+
+Two splits, `r2` in `eval` and `r1` in `train`, in any input order.
+Canonical bytes (82 + 1 + 84 = 167 bytes, sorted by id, one `\n` between
+lines, none after):
+
+```text
+{"row":{"id":"r1","label":"shipping","text":"Where is my order?"},"split":"train"}
+{"row":{"id":"r2","label":"billing","text":"Cancel my subscription"},"split":"eval"}
+```
+
+Fingerprint:
+`sha256:92f7f813cb68d915af0a84dca0e30315ecf117b18836706510383f7f7176f35c`.
+
+Numbers, `r3` in `golden`. JCS writes `1.50` as `1.5`, `10.0` as `10`,
+`1e21` as `1e+21` and keeps `1e-7`. Canonical bytes (81 bytes):
+
+```text
+{"row":{"big":1e+21,"id":"r3","n":10,"score":1.5,"weight":1e-7},"split":"golden"}
+```
+
+Fingerprint:
+`sha256:e99f794929cd024ae926bc6a0fb848db1289ad808fa9fb4ca40d8825140f64e8`.
+
+Row fingerprint of `r1`, and of the same row stored as
+`{"id":"copy-9","text":"Where is my order?","label":"shipping"}`. Canonical
+bytes (48 bytes):
+
+```text
+{"label":"shipping","text":"Where is my order?"}
+```
+
+Row fingerprint, equal for both:
+`sha256:70643ed6db18e5cabda06ee9928ac312c77034e2ef3cbc6406302949308c2178`.
 
 **Records over one fingerprint.** The same rows can be built twice with
 different provenance and rights. A host keeps every `Dataset` record it
-creates for a fingerprint. Resolving a `ds:` reference returns the rows
-under the **effective rights**: the meet (§5) of all records for that
-fingerprint, minus any widening grant (§5) that applies. Provenance used
-for leakage checks is the union of the corpora and parents of all records.
-Rebuilding the same rows from a looser source therefore cannot loosen an
-existing dataset.
+creates or registers for a fingerprint. Registering a new record over a
+fingerprint the host already holds requires `read` on its effective rights;
+otherwise the host answers `not-readable` (§5). The **effective rights** of
+a fingerprint are computed in two steps:
 
-**Splits.** Every row belongs to exactly one split. Three names are
+1. **Meet of the records.** `dataClass`, `egress` and `retention` are the
+   meet (§5) over all records for the fingerprint, and `licences` their
+   union. `read` is that of the first record registered: a later record
+   never changes who may read, so registering a record cannot lock other
+   readers out.
+2. **Grants.** Each widening grant in force for the fingerprint (§5)
+   replaces the fields it names.
+
+Rebuilding the same rows from a looser source therefore cannot loosen an
+existing dataset. Provenance used for the lineage check is the union of the
+corpora and parents of all records.
+
+**Splits.** Every row belongs to exactly one split. These names are
 reserved:
 
-- `train`: rows a trainer or optimiser may consume.
+- `train`: the rows a trainer or optimiser may consume. Rows in other splits
+  are not training data.
 - `eval`: rows held out to measure a trained or tuned artefact during
   development.
-- `golden`: rows frozen as the acceptance reference. A `golden` split MUST
-  NOT be changed by any view: a view MUST NOT add, drop, move or rewrite a
-  `golden` row (`rename` and `template` included); it either passes `golden`
-  rows through unchanged or reads a named split that excludes them, and
-  otherwise MUST fail. A new golden set is a new dataset with its own
-  fingerprint. A `golden` row MUST NOT appear in the `train` split of any
-  dataset in the same **lineage** (datasets related by ancestor or
-  descendant through provenance, and any two datasets sharing a root
-  corpus). A host MUST check this when it builds or registers a dataset, by
-  row `id` and by **row fingerprint** (the SHA-256 of the row's canonical
-  line without its `split`). Near-duplicates are not caught by exact
-  hashes; a host SHOULD also check them (see "Near-duplicates" below).
-
-- `calibration`: reserved, and optional. Rows a consumer may use to fit a
-  calibration (for example the confidence calibration of an
-  [AIP-65](/docs/aip-65) ladder), kept apart from `train` and `golden`. This
-  AIP gives it no behaviour beyond the name: a `calibration` row follows the
-  same lineage check as `eval` (it MUST NOT also appear in `golden`).
+- `golden`: rows frozen as the acceptance reference. A view never adds,
+  drops, moves or rewrites a `golden` row of its inputs: every view step
+  operates on non-`golden` rows only, and `golden` rows pass through to the
+  output unchanged (same `id`, content and split, §3). A view leaves them out
+  only by not selecting that split in its inputs. A row enters `golden` only
+  through a snapshot taken into `golden` (§4) or an `assign` step (§3), and
+  in both cases only if it passes the lineage check below.
+- `calibration`: optional. Rows a consumer may use to fit a calibration (for
+  example the confidence calibration of an [AIP-65](/docs/aip-65) ladder).
+  This AIP gives it no behaviour beyond the lineage check below.
+- `unassigned`: rows not yet given a role. A snapshot puts its rows here
+  unless it names another split (§4).
 
 Other split names are allowed. A dataset MAY have only some of the reserved
 splits.
 
-**Near-duplicates.** Exact `id` and row-fingerprint checks miss a row that
-was lightly edited (whitespace, casing, a changed number). A host SHOULD
-also flag near-duplicates between `golden` and `train` in a lineage, with a
-similarity method of its choice (normalised-text hashing, shingling,
-embedding distance), and SHOULD record the method and threshold it used.
-This is RECOMMENDED and non-normative: the method is not specified and a
-host is not required to implement it to claim `dataset/v1`.
+**Lineage and the leakage check.** Two datasets are in the same
+**lineage** when they share a root corpus in `provenance.corpora`; every
+ancestor and every descendant of a dataset is therefore in its lineage.
+Lineage is what the host knows: it covers the datasets the host has built or
+registered, not copies held elsewhere (see [Open questions](#open-questions)).
+To check it, a host MUST keep a **row index**: for each root corpus, the row
+fingerprints in each split of each dataset it built or registered with that
+corpus in its provenance. When it builds or registers a dataset D, the host
+MUST refuse it (`lineage-violation`) if any of these holds, comparing row
+fingerprints, with D itself counted in its own lineage:
+
+1. a row fingerprint in D's `golden` is in the `train` of a dataset in D's
+   lineage;
+2. a row fingerprint in D's `train` is in the `golden` of a dataset in D's
+   lineage;
+3. a row fingerprint in D's `calibration` is in the `golden` of a dataset in
+   D's lineage, or a row fingerprint in D's `golden` is in the `calibration`
+   of one.
+
+A host SHOULD also flag, without refusing, a row fingerprint that is in both
+`eval` and `train`, or both `calibration` and `train`, within a lineage. A
+host MAY additionally compare row ids within one root corpus.
+
+**Near-duplicates.** Exact row fingerprints miss a row that was lightly
+edited (whitespace, casing, a changed number). A host SHOULD also flag
+near-duplicates between `golden` and `train` in a lineage, with a similarity
+method of its choice (normalised-text hashing, shingling, embedding
+distance), and SHOULD record the method and threshold it used. The method is
+not specified, and this check is not part of [Conformance](#conformance).
 
 **Stable references.** Consumers address a dataset as
 `ds:sha256:<hex>`, optionally with a split: `ds:sha256:<hex>#eval`. A host
-resolves it to the stored rows; a resolver that cannot produce rows
-matching the fingerprint MUST refuse rather than serve the nearest match.
-Verification MUST recompute the fingerprint after fetching rows from a
-remote store.
+resolves it to the stored rows, subject to `read` (§5). A resolver that
+cannot produce rows matching the fingerprint MUST refuse
+(`fingerprint-mismatch`) rather than serve the nearest match. A host MUST
+recompute the fingerprint after fetching rows from a remote store, and MUST
+NOT change a dataset's rows or split assignment in place: every change is a
+new fingerprint.
 
 ### 3. View
 
@@ -244,48 +374,139 @@ interface View {
   kind: "view"
   id: string
   inputs: Array<{
-    ref: string                 // "ds:sha256:<hex>" (or "ds:sha256:<hex>#split")
-    as: string                  // local name used below
-    weight?: number             // mix weight, > 0; default 1
+    ref: string                 // "ds:sha256:<hex>" or "ds:sha256:<hex>#<split>"
+    splits?: string[]           // splits read from this input; default all
+    as: string                  // local name, unique within the view
+    weight?: number             // mix weight, a positive integer; default 1
   }>
-  steps: ViewStep[]             // applied in order
-  output: { splits?: Record<string, SplitRule> }   // SplitRule: { fraction?: number; where?: Predicate }; input splits propagate unless a step reassigns them
-  seed?: number                 // required if any step samples or shuffles
+  steps: ViewStep[]             // applied in order; index 0 is the first
+  tighten?: RightsTightening    // narrows the output's rights (§5)
+  seed?: number                 // integer in 0..2^53-1; required if a step samples
 }
 
 type ViewStep =
-  | { filter: { split?: string; where: Predicate } }     // keep matching rows
-  | { template: { field: string; text: string } }       // render a field from other fields: "{{a}}: {{b}}"
-  | { mix: { target: number | { fraction: number } } }   // sample inputs to their weights
-  | { dedupe: { on: string[] } }                         // drop rows with equal listed fields
+  | { filter: { split?: string; input?: string; where: Predicate } }
+  | { template: { field: string; text: string } }
+  | { mix: { target: number | { fraction: number } } }
+  | { dedupe: { on: string[] } }
   | { rename: Record<string, string> }
-  | { assign: { split: string; where?: Predicate; fraction?: number } }
+  | { assign: { split: string; from?: string; where?: Predicate; fraction?: number } }
 ```
 
-`Predicate` is a small declarative expression over row fields (equality,
-set membership, numeric comparison, `and`/`or`/`not`); implementations MUST
-NOT evaluate arbitrary code in a predicate or template. Templates only
-substitute fields; they have no control flow.
+A view that breaks any rule of this section is invalid, and running it
+fails with `view-invalid` unless a more specific code is named.
 
-**Mix.** `mix` draws rows from the inputs in proportion to their `weight`
-until the target is met (an absolute row count, or a fraction of the
-combined input). Sampling is without replacement and driven by `seed`; a view
-that samples without a `seed` is invalid. If an input has fewer rows than its
-weighted share, the shortfall MUST be reported in the result, never silently
-filled from another input.
+**Predicates.** A predicate is a JSON object with exactly one member:
 
-**Determinism.** Applying the same view to the same input fingerprints MUST
-produce the same output fingerprint. A view that cannot satisfy this
-(a template calling a model, a non-seeded shuffle) is not a view: it is a
-step of a workflow ([AIP-15](/docs/aip-15)) whose tool produces a dataset
-and declares its inputs and outputs, and its provenance records the tool and
-its version instead of a view.
+```ts
+type Field = string             // a top-level member name, or a JSON Pointer
+                                // (RFC 6901) into the row if it starts with "/"
+type Predicate =
+  | { eq: [Field, unknown] }    // field equals the JSON value
+  | { in: [Field, unknown[]] }  // field equals one of the values
+  | { lt: [Field, number] } | { le: [Field, number] }
+  | { gt: [Field, number] } | { ge: [Field, number] }
+  | { exists: Field }           // member present (a null value counts)
+  | { and: Predicate[] }        // an empty list is true
+  | { or: Predicate[] }         // an empty list is false
+  | { not: Predicate }
+```
+
+Two JSON values are equal when their canonical JSON is the same bytes (so
+`1` equals `1.0`, and `"1"` does not equal `1`). `lt`, `le`, `gt` and `ge`
+compare numerically and are false when the field's value is not a number.
+Any comparison on a missing field is false; `not` of it is true. A
+predicate reads only the row: a filter's `split` and `input` and an assign's
+`from` select by split and input. Implementations MUST NOT evaluate code in
+a predicate or a template, and a predicate with an unknown operator or more
+than one member is invalid.
+
+**Working set.** Running a view first builds a working set: every row of
+every input, restricted to the input's `splits` (the `#split` form of `ref`
+is shorthand for a one-element `splits`; giving both is invalid). Each row
+keeps its split and is tagged with its input's `as`; the tag is not a row
+member and is not in the output. If two inputs hold rows with the same `id`,
+they are one row, tagged with the input listed first, when their lines
+(§2) are identical; otherwise the view fails with `id-collision`. Steps then apply in order, each to the
+working set the previous step left. Unless a step says otherwise, it acts on
+non-`golden` rows only and passes `golden` rows through unchanged.
+
+**Sort key.** Steps that sample order their candidate rows by a sort key.
+For a step at index `k` and a row whose row fingerprint has hex `h`, the key
+is the SHA-256 of the UTF-8 bytes of `<seed>:<k>:<h>`, with `seed` and `k`
+written in decimal with no sign and no leading zeros. Rows are ordered by
+ascending key bytes, ties (rows with equal content) broken by ascending
+`id` bytes. Example: seed `7`, step `1`, row `r1` above: the bytes are
+`7:1:70643ed6db18e5cabda06ee9928ac312c77034e2ef3cbc6406302949308c2178`
+(68 bytes) and the key is
+`d410f97912715e7d1be5212c343b27774c5b7d76a7bcaeb406a1789f276d79a3`. A step
+that samples is `mix`, or `assign` with a `fraction`; a view with such a
+step and no `seed` is invalid.
+
+The steps:
+
+- **`filter`.** A row is in scope when it is not `golden`, its split equals
+  `split` if given, and its input equals `input` if given. A row in scope is
+  kept if `where` holds and dropped otherwise; a row out of scope passes.
+- **`template`.** For every non-`golden` row, sets the member `field` to a
+  string rendered from `text`. A placeholder is `{{name}}`, where `name` is
+  every character between the braces, taken literally as a top-level member
+  name. A string value is inserted as is; any other value is inserted as its
+  canonical JSON. A missing or `null` value fails the view with
+  `template-missing-field`. A backslash makes the next character literal:
+  `\{` renders `{` and `\\` renders `\`. Inserted values are never scanned
+  again, so a row's text cannot introduce a placeholder. `field` MUST NOT be
+  `id`. Templates substitute; they have no control flow.
+- **`rename`.** For every non-`golden` row, renames each member named by a
+  key to the corresponding value. A row without the member is unchanged.
+  Neither a key nor a value may be `id`; a rename onto a member the row
+  already has fails the view.
+- **`dedupe`.** Rows, `golden` included, are grouped by the canonical JSON
+  of the array of the listed members' values, a missing member written as
+  the string `"\u0000missing"` so that it differs from `null`. In a group
+  with a `golden` row, every non-`golden` row is dropped and the `golden`
+  rows are kept. In any other group, the row with the smallest row
+  fingerprint (by hex), ties broken by smallest `id`, survives.
+- **`mix`.** The candidates are the non-`golden` rows; `M` is their number.
+  The target `N` is the given row count, or `floor(fraction × M)` computed
+  in IEEE 754 binary64; `fraction` is in (0, 1]. With `W` the sum of all
+  inputs' weights, each input `i` of weight `w_i` gets a quota
+  `q_i = floor(N × w_i / W)` in exact integer arithmetic, and the
+  `N − Σ q_i` remaining units go one each to the inputs with the largest
+  remainders `(N × w_i) mod W`, ties to the input listed first. Each input
+  contributes its first `min(q_i, n_i)` candidates in sort-key order, where
+  `n_i` is its candidate count; the other candidates are dropped. If
+  `n_i < q_i`, the shortfall `q_i − n_i` is recorded in
+  `provenance.report.shortfall` under the input's `as` (§4) and is never
+  filled from another input.
+- **`assign`.** The candidates are the non-`golden` rows whose split equals
+  `from` if given and for which `where` holds if given. Without `fraction`,
+  every candidate's split becomes `split`; with it, the first
+  `floor(fraction × count)` candidates in sort-key order do, `fraction` in
+  [0, 1] and the product in binary64. `split` MAY be `golden`; the lineage
+  check (§2) then decides whether the output is accepted. Since `golden`
+  rows are never candidates, no step moves a row out of `golden`.
+
+**Determinism.** Applying the same view (by hash) to the same input
+fingerprints MUST produce the same output fingerprint; the rules above fix
+every choice a view makes. A transformation that cannot be declared this
+way (a template calling a model, a learned filter) is not a view: it is a
+tool step, for example of a workflow ([AIP-15](/docs/aip-15)), whose output
+becomes a dataset with `via.kind: "tool"`. For a tool step the host records
+as `parents` the datasets it actually gave the tool, not the tool's own
+claim, derives the output's rights from those inputs (§5), and MUST refuse
+(`class-lowered`) an output that claims rights looser than that derivation.
+A tool's output goes through the lineage check like any other build.
+
+**View hash.** The hash of a view is `sha256:` followed by the hex SHA-256
+of the canonical JSON of the view document. A view written in YAML is first
+parsed to the JSON data model (aliases resolved, no custom tags, string keys
+only, timestamps as strings) and hashed in that form.
 
 **Result.** Running a view yields a `Dataset` whose provenance names the
-view (`id` and a hash of the view document) and every input fingerprint.
-A view's hash is part of provenance, so a changed template yields a
-different record even when rows happen to coincide; the dataset fingerprint
-still depends on rows only.
+view (`id` and hash) and every input fingerprint, and whose rights are
+derived as in §5. A changed template yields a different record even when
+rows happen to coincide; the dataset fingerprint still depends on rows only.
 
 ### 4. Provenance
 
@@ -294,128 +515,231 @@ interface Provenance {
   corpora: string[]             // corpus ids at the root of the lineage
   parents: string[]             // input fingerprints; empty for a snapshot
   via:
-    | { kind: "snapshot"; corpus: string; selector?: string }
+    | { kind: "snapshot"; corpus: string; selector?: string; split?: string }
     | { kind: "view"; id: string; hash: string }
     | { kind: "tool"; name: string; version: string }
+  report?: { shortfall?: Record<string, number> }  // per input `as`, from `mix`
   builtBy?: string              // principal that ran it
   note?: string
 }
 ```
 
-A snapshot is a dataset created directly from a corpus (a query, a prefix, a
-date range): `selector` records it. Provenance is append-only: it is the
-means by which a reader traces a row back to a corpus and its licence.
-A host MUST be able to answer "which corpora and which licences are behind
-this fingerprint" from provenance alone.
+A **snapshot** is a dataset created directly from a corpus (a query, a
+prefix, a date range): `selector` records what was read, and every row of
+the snapshot goes into `split`, `unassigned` if absent. A snapshot taken
+into `golden` passes the lineage check like any other build. `corpora` of a
+view or tool output is the union of its inputs'. Provenance is append-only:
+it is the means by which a reader traces a row back to a corpus and its
+licence. A host MUST be able to answer "which corpora and which licences are
+behind this fingerprint" from provenance alone.
 
 ### 5. Rights
 
 ```ts
+type Exposure = "local" | "first-party" | "third-party"   // AIP-65 §6 order
+
+interface Egress {
+  maxExposure: Exposure
+  recipients?: string[]         // optional allowlist of provider ids
+}
+
 interface Rights {
   dataClass: DataClass
   /** Who may read the rows. Principals as the host defines them. */
   read: { principals: string[] | "host" }
-  /** Where the rows may be sent. See "Egress". */
-  egress: {
-    maxExposure: "local" | "first-party" | "third-party"   // AIP-65 §6 order
-    recipients?: string[]       // optional allowlist of provider ids
-  }
-  retention?: { maxDays: number; onExpiry: "delete" | "review" }
+  /** Where the rows may be sent. See "Sends and egress". */
+  egress: Egress
+  /** An absolute instant; absent means no limit. See "Retention". */
+  retention?: { expiresAt: string; onExpiry: "delete" | "review" }
   /** Licences of the lineage, deduplicated, for display and audit. */
   licences: string[]
 }
+
+/** What a view may add to narrow its output; it never widens. */
+interface RightsTightening {
+  dataClass?: DataClass
+  read?: { principals: string[] | "host" }
+  egress?: Egress
+  retention?: { maxDays: number; onExpiry: "delete" | "review" }
+}
 ```
 
-**Derivation.** When a view or tool builds a dataset, its rights are the
-**meet** of its inputs':
+**Class defaults.** Each class has a default egress ceiling: `open` allows
+`third-party`, `restricted` allows `first-party`, `personal` allows `local`
+only. A host MAY be stricter, never looser, than these defaults without a
+widening grant.
 
-- `dataClass`: the most restricted input's.
-- `egress.maxExposure`: the lowest input's (`local` < `first-party` <
-  `third-party`); `recipients`: the intersection of the inputs'
-  allowlists.
-- `read.principals`: the intersection (`"host"` meets a list as that list).
-- `retention.maxDays`: the minimum, counted from the oldest input's
-  `createdAt`; an absent value means no limit; `onExpiry` is `delete` if any
-  input says `delete`.
-- An absent `recipients` means no allowlist (every recipient within
-  `maxExposure`); intersecting it with a list yields that list.
+**Snapshot rights.** A snapshot of a corpus takes `dataClass` from the
+corpus, `read` from `corpus.rights.read` (default `"host"`), `egress` from
+`corpus.rights.egress` (default: the class default), `licences` as the
+corpus licence alone, and, if `corpus.rights.retention` is set,
+`retention.expiresAt` equal to the snapshot's `createdAt` plus `maxDays`
+days, with its `onExpiry`.
+
+**Derivation.** When a view or tool builds a dataset, its rights are the
+**meet** of its inputs' rights (each input's effective rights computed with
+only its inheritable grants, see "Widening"), then the meet with the view's
+`tighten`:
+
+- `dataClass`: the most restricted.
+- `egress.maxExposure`: the lowest (`local` < `first-party` <
+  `third-party`). `recipients`: the intersection of the allowlists; an
+  absent `recipients` means no allowlist, and intersecting it with a list
+  yields that list.
+- `read.principals`: the intersection; `"host"` meets a list as that list.
+- `retention.expiresAt`: the earliest; an absent value means no limit. A
+  `tighten.retention` contributes the output's `createdAt` plus `maxDays`
+  days. `onExpiry` is `delete` if any contributor says `delete`.
 - `licences`: the union.
 
-Rights are recomputed when an ancestor's rights tighten (a licence or
-consent withdrawn): a host MUST re-derive the effective rights of the
-datasets below it. A default for a new corpus: `open` allows `third-party`; `restricted`
-allows `first-party`; `personal` allows `local` only. A host MAY be
-stricter, never looser, than these defaults without an explicit widening.
+Retention is always the absolute instant set at the snapshot and carried
+down by this rule; no other clock applies. When an ancestor's effective
+rights tighten (a record added, a grant revoked, corpus rights narrowed, a
+licence or consent withdrawn), a host MUST re-derive the effective rights
+of every dataset below it.
 
-**Widening.** Loosening a dataset's rights (a higher ceiling, a lower
-class) is a new rights document over the same fingerprint, signed by a
-principal the host recognises as owning the corpus, and recorded. It MUST go through an [AIP-7](/docs/aip-7) approval; the grant records the approver and approval id. A derived dataset does not inherit a
-widening granted to an ancestor unless the grant says so.
+**Widening.** Loosening a dataset's effective rights (a higher ceiling, a
+lower class, more readers, a later or no expiry) is done only by a
+**widening grant** over its fingerprint:
 
-**Egress.** Before any send of rows (to a judge, a teacher model, a hosted
-tuner, an export), the host MUST:
+```ts
+interface WideningGrant {
+  schema: "dataset/v1"
+  kind: "widening"
+  fingerprint: string           // the dataset it widens
+  rights: {                     // the fields it replaces in the effective rights
+    dataClass?: DataClass
+    read?: { principals: string[] | "host" }
+    egress?: Egress
+    retention?: { expiresAt: string; onExpiry: "delete" | "review" } | null  // null: no limit
+  }
+  inherit: boolean              // derived datasets may carry it (see "Derivation")
+  approvals: Array<{ corpus: string; approver: string; approvalId: string }>
+  grantedAt: string             // RFC 3339
+  revokedAt?: string            // RFC 3339; a revoked grant is not in force
+}
+```
+
+A grant is in force only when, for every corpus in the fingerprint's
+`provenance.corpora`, `approvals` has an entry whose `approver` is a
+principal the host recognises as an owner of that corpus and whose
+`approvalId` names an [AIP-7](/docs/aip-7) approval in the approved state
+whose pinned payload is the canonical JSON of the grant without
+`approvals`, `grantedAt` and `revokedAt`. A host MUST record the grant and
+each change of its state in its audit log. A grant with `inherit: false`
+widens only its fingerprint: a dataset derived from it is derived from the
+un-widened rights. Revoking a grant tightens rights, and re-derivation
+applies.
+
+**Reads.** A **read** is the resolution of a `ds:` reference by a principal
+through the host: the rows, the counts or the `Dataset` record. A host MUST
+enforce `read.principals` on every read. A principal not listed, or a
+fingerprint the host does not hold, gets `not-readable`, which reveals
+neither rows, nor counts, nor whether the fingerprint exists. A person who
+views rows through the host's own interface is reading; that read is
+governed by `read` alone, and the egress check does not apply to it.
+
+**Sends and egress.** A **send** is any transfer of rows, or of content
+rendered from them, across the boundary of the host's own process and
+storage to a recipient: a model (on a local endpoint or at a provider), a
+remote service (a judge, a teacher model, a hosted tuner), an export to
+storage the host does not control. A model session that reads a dataset
+sends the rows it reads to its model; the session's resolved endpoint is
+the recipient. Before every send, the host MUST:
 
 1. resolve the recipient's exposure class as [AIP-65](/docs/aip-65) §6 does
-   for a judge (a human, a typed remote model, a hosted tuner, an export
-   target are recipients too), treating a recipient with no declared class
-   as `third-party`, and refuse unless it is at or below `maxExposure`;
+   for a judge, treating a recipient with no declared class as
+   `third-party`, and refuse unless it is at or below `maxExposure`;
 2. if `recipients` is set, refuse a recipient not on it;
 3. send only the rows of the requested split; and
 4. record the send (dataset fingerprint, split, recipient, exposure, time,
    principal) in the host's audit log.
 
-A model session that reads a dataset on behalf of a principal is a
-recipient of the rows it reads and is checked the same way. Outputs derived
-from the rows (teacher generations, trained weights, caches) inherit the
-dataset's rights as a derived dataset would. The check MUST run at every send, not only at configuration, so
-re-pointing a role to a more exposed provider produces a refusal instead of
-a silent widening. A refusal is an explicit result (`egress-refused`),
-never a fallback to a different recipient. For any read or send made by a session bound with the AIP-61
-`privacy: local-only` profile, the effective `maxExposure` is `local`.
+The check MUST run at every send, not only at configuration, so re-pointing
+a role to a more exposed provider produces a refusal instead of a silent
+widening. A refusal is an explicit result (`egress-refused`), never a
+fallback to a different recipient. For any send made by a session bound
+with the AIP-61 `privacy: local-only` profile, the effective `maxExposure`
+is `local`.
+
+Outputs that are not datasets (teacher generations kept as files, trained
+weights, caches) SHOULD record the fingerprints of the datasets they were
+derived from, and a host SHOULD apply those datasets' egress to them. An
+output kept as a dataset is a tool output (§3) and gets derived rights.
+
+**Retention.** At the `expiresAt` of the effective rights, a host MUST
+stop resolving the dataset and set its status to `expired`. With `delete`,
+it then deletes the row bytes and the blobs no other dataset references;
+with `review`, it holds them for a human decision, which is either deletion
+or a widening grant with a later or no expiry. Fingerprints, provenance,
+counts and the row index MAY be kept after rows are deleted; an expired
+dataset resolves to a refusal, never to different rows.
 
 **Deleting a corpus row.** When a row is removed from a corpus (a deletion
 request, a withdrawn consent), a host MUST:
 
-1. find every dataset whose provenance leads to that corpus and which
-   contains the row (by row `id` or row fingerprint) and mark it
-   **invalidated**: it MUST NOT be resolved for new reads or sends, and
-   resolving it returns a refusal naming the invalidation;
+1. find, through the row index, every dataset in whose provenance that
+   corpus appears and which contains the row (by row fingerprint, and by
+   `id` within that corpus), and mark it **invalidated**: it is no longer
+   resolved for reads or sends, and resolving it gives `invalidated`;
 2. invalidate, transitively, every dataset derived from an invalidated one;
-3. mark every [AIP-65](/docs/aip-65) evaluation record whose dataset
-   fingerprint is invalidated as **stale**: the record is kept, with its
-   fingerprint and score, but a host MUST NOT present it as current and
-   SHOULD say why.
+3. delete the row's bytes, and blobs only it references, from every stored
+   copy the host controls (the storage of each invalidated dataset, caches,
+   exports it holds), within a deletion period the host declares, and
+   record when it did so;
+4. mark every [AIP-65](/docs/aip-65) evaluation result whose dataset
+   fingerprint is invalidated as stale (see
+   [Required amendments](#required-amendments)): the result is kept, with
+   its fingerprint and metrics, but MUST NOT be presented as current.
 
-Rebuilding without the row yields a new fingerprint and a new dataset; it
-never repairs an invalidated one in place. Artefacts already derived from
-the rows (trained weights, caches) are flagged, not silently kept.
+A host SHOULD notify each recipient that the egress audit shows received an
+invalidated fingerprint, where it has a channel to that recipient, and
+SHOULD flag artefacts that recorded an invalidated fingerprint (trained
+weights, caches). Rebuilding without the row yields a new fingerprint and a
+new dataset; it never repairs an invalidated one in place.
 
-**Retention.** `maxDays` counts from the dataset's `createdAt`. At expiry the
-host deletes the rows (`delete`) or holds them and flags them for a human
-decision (`review`). Fingerprints, provenance and counts MAY be kept after
-rows are deleted; a deleted dataset resolves to a refusal, not to
-different rows.
+**Refusals and errors.** A host MUST use these codes. On a read or a send:
 
-**Reading.** `read.principals` is enforced on resolution of a `ds:` reference.
-A tool or a model session reading a dataset acts for a principal; a
-principal not listed gets a refusal that reveals neither rows nor counts (the `Dataset` record is itself subject to `read`); a deleted dataset gives a distinct `expired` refusal to principals who may read it.
+| Code | When |
+|---|---|
+| `not-readable` | The principal lacks `read`, or the fingerprint is not held. Reveals nothing else. |
+| `egress-refused` | The recipient fails the egress check. |
+| `invalidated` | The dataset was invalidated by a row deletion. Given only to principals who may read it. |
+| `expired` | The dataset passed its `expiresAt`. Given only to principals who may read it. |
+| `fingerprint-mismatch` | Fetched rows or blobs do not hash to the requested digest. |
+
+On a build or a registration: `corpus-invalid`, `connector-unsupported`
+(§1), `view-invalid`, `id-collision`, `template-missing-field`,
+`class-lowered` (§3), `lineage-violation` (§2).
 
 ### 6. Link to AIP-65 evaluation
 
-The labelled dataset an [AIP-65](/docs/aip-65) evaluation reads (§8, the `dataset` argument of `decision_eval` and `decide eval --dataset`) MAY be given as a reference instead of a file path. The reference is an argument of the evaluation call, not a field of the DECISION.md manifest:
+With the AIP-65 amendments listed in
+[Required amendments](#required-amendments), the labelled dataset an
+[AIP-65](/docs/aip-65) evaluation reads (§8, the `dataset` argument of
+`decision_eval` and the `--dataset` option of the CLI) MAY be given as a
+dataset reference instead of a file path. The reference is an argument of
+the evaluation call, not a field of the DECISION.md manifest, and it MUST
+name a split:
 
-```yaml
-decide eval triage --dataset ds:sha256:9f2c…#golden   # a split of a frozen dataset
+```sh
+agentproto decide eval triage --dataset 'ds:sha256:9f2c…#golden'
 ```
 
-- The evaluation record carries the dataset fingerprint and split, so a score is
-  attributable to exact rows. Comparing two scores whose fingerprints
-  differ is a comparison of different benchmarks, and a host SHOULD say so.
-- The evaluator reads only the named split. An evaluation against a `train` split SHOULD be flagged as contaminated when the host knows the artefact was trained on that dataset (the training record names its dataset fingerprint); against a `golden` split it is the acceptance measure.
-- Judges are recipients: when an evaluation sends rows to an `llm` judge,
-  the §5 egress check applies on top of the judge's own exposure limit. A
-  dataset with a `local` ceiling cannot be judged by a `third-party` judge,
-  whatever the evaluation's own manifest allows.
+- The evaluation result carries the dataset fingerprint and split, so a
+  score is attributable to exact rows. Comparing two scores whose
+  fingerprints or splits differ is a comparison of different benchmarks,
+  and a host SHOULD say so.
+- The evaluator reads only the named split, as a read by the calling
+  principal (§5). Against a `golden` split the result is the acceptance
+  measure. Against a `train` split a host SHOULD flag the result as
+  contaminated when the evaluated artefact recorded that fingerprint as one
+  it was derived from (§5).
+- Judges are recipients. When an evaluation sends rows to a judge of any
+  kind, the §5 egress check applies to that judge, with its AIP-65 exposure
+  as its class, on top of the rung's own `maxExposure`. A dataset with a
+  `local` ceiling cannot be judged by a `third-party` judge, whatever the
+  evaluation's own manifest allows.
 - A host MAY accept a bare file path for `dataset` as today; it then has no
   fingerprint, no rights and no provenance, and MUST NOT be reported as a
   DATASET reference.
@@ -424,17 +748,58 @@ decide eval triage --dataset ds:sha256:9f2c…#golden   # a split of a frozen da
 
 A host claiming `dataset/v1`:
 
-1. MUST compute fingerprints as in §2 and verify them on fetch.
-2. MUST refuse to change a dataset in place; every change is a new
-   fingerprint.
-3. MUST refuse a view that alters a `golden` split, and a build that puts a
-   `golden` row in `train` within one lineage.
-4. MUST derive rights as the meet of inputs, and MUST NOT widen without a
-   recorded grant.
-5. MUST run the egress check of §5 at every send and record it.
-6. MUST report the licence set behind any fingerprint from provenance.
-7. MAY store rows in any format and engine; it MUST keep the canonical form
-   defined here reproducible.
+1. MUST support the `file` connector and MUST reject an invalid corpus
+   (`personal` without `basis`, `unknown` licence with class `open`, a
+   corpus egress above its class default) (§1).
+2. MUST require I-JSON rows with a unique string `id`, compute dataset and
+   row fingerprints exactly as in §2 (the test vectors MUST reproduce),
+   verify fingerprints after a fetch from a remote store and blob digests on
+   every fetch, and refuse with `fingerprint-mismatch` rather than serve
+   other rows (§2).
+3. MUST NOT change a dataset in place; every change is a new fingerprint
+   (§2).
+4. MUST keep the row index and run the lineage check of §2 by row
+   fingerprint at every build and registration, refusing with
+   `lineage-violation`.
+5. MUST apply views exactly as §3 defines them: the predicate grammar with
+   no code in a predicate or template, `golden` rows passed through
+   untouched, the working-set, sort-key, quota and step rules, the view
+   hash, and the shortfall report; the same view on the same inputs MUST
+   give the same output fingerprint. It MUST refuse invalid views.
+6. MUST record a tool step's actual inputs and refuse a tool output with
+   looser rights than its derivation (`class-lowered`) (§3).
+7. MUST answer which corpora and licences are behind any fingerprint from
+   provenance alone (§4).
+8. MUST give a snapshot the rights of §5, derive rights as the meet of
+   inputs, compute effective rights over records and grants as in §2,
+   require `read` to register a record over a held fingerprint, re-derive
+   rights when an ancestor's rights tighten, and widen only through a
+   widening grant in force under its AIP-7 approvals (§5).
+9. MUST enforce `read` on every read, and run the egress check of §5 at
+   every send, honouring `local-only`, and record each send (§5).
+10. MUST stop resolving a dataset at its `expiresAt` and then delete or hold
+    it as `onExpiry` says (§5).
+11. MUST, on deletion of a corpus row, invalidate the datasets that contain
+    it and their descendants, delete the row's bytes from every stored copy
+    within its declared period, and, once AIP-65 has the amendment, mark
+    dependent evaluation results stale (§5).
+12. MUST use the refusal and error codes of §5.
+13. MUST record the fingerprint and split in an evaluation result that read
+    a dataset reference, and MUST NOT report a bare file path as a DATASET
+    reference (§6).
+14. MAY store rows in any format and engine; it MUST keep the canonical
+    bytes defined here reproducible.
+
+## Required amendments
+
+This AIP relies on changes to [AIP-65](/docs/aip-65). Each is made as a
+dated amendment of AIP-65, not by this document. Until they land, §6
+describes what a host MAY do beyond AIP-65 and the stale marking of §5 has
+no AIP-65 object to apply to.
+
+| AIP | Amendment |
+|---|---|
+| AIP-65 | (a) §8 and §11: the `dataset` argument of `decision_eval` and the `--dataset` option of `decide eval` accept a `ds:sha256:<hex>#<split>` reference besides a file path. The host resolves it under `dataset/v1` (read, egress, refusals); a refusal fails the evaluation with that code. (b) §8: the shape of a labelled row, for a file (one JSON object per line) and for a dataset alike: `{ id: string, input: <the spec's input>, label: string \| boolean }`, where `label` has the type of `Label.value`. (c) §8: an evaluation result record, one `agentproto.decision.eval/v1` line per run, kept with the decision log: `{ evalId, spec: { id, version }, at, source, metrics, stale? }`, where `source` is `{ log: { since?, until? } }`, `{ dataset: { fingerprint, split } }` or `{ file: <path> }`, and `metrics` are those §8 already lists. (d) The stale flag: `stale: { at, reason }`, set by the host when the dataset of `source` is invalidated or expires; a stale result is kept and is not presented as current. (e) §6: when the rows a judge receives come from a dataset reference, the dataset's egress check applies in addition to the rung's `maxExposure`. |
 
 ## Example
 
@@ -449,33 +814,49 @@ source: { connector: object-store, baseUrl: "https://data.example.org", path: "i
 licence: CC-BY-4.0
 dataClass: open
 ---
-# corpus: a customer's labelled chats
+# corpus: a customer's labelled chats, kept one year
 schema: dataset/v1
 kind: corpus
 id: support-chats
 source: { connector: file, path: "/data/support-chats/" }
 licence: proprietary
 dataClass: restricted
+rights: { retention: { maxDays: 365, onExpiry: delete } }
 ---
-# view: weighted mix, then a frozen split
+# view: dedupe, weighted mix, then a frozen split
 schema: dataset/v1
 kind: view
 id: intent-mix
 inputs:
-  - { ref: "ds:sha256:aa11…", as: open_rows,  weight: 1 }
+  - { ref: "ds:sha256:aa11…", as: open_rows,   weight: 1 }
   - { ref: "ds:sha256:bb22…", as: closed_rows, weight: 3 }
 steps:
   - dedupe: { on: [text] }
   - mix: { target: 1200 }
-  - assign: { split: eval, fraction: 0.15 }
+  - assign: { from: unassigned, split: golden, fraction: 0.1 }
+  - assign: { from: unassigned, split: eval, fraction: 0.15 }
+  - assign: { from: unassigned, split: train }
 seed: 7
 ```
 
-The result carries the `restricted` class, a `first-party` ceiling (the meet
-of `third-party` and `first-party`), and both licences. An evaluation that
-names the `golden` split of the dataset the view produced (say `ds:sha256:cc33…#golden`, once a split rule has assigned one) with a `third-party` judge is refused with
-`egress-refused`; with a first-party or local judge it runs and records
-`cc33…` in its result.
+`aa11…` and `bb22…` stand for two snapshots, one of each corpus, taken
+without a `split`, so all their rows are in `unassigned` (§4); taking a
+snapshot is a host call, not a document.
+
+The view keeps one row per distinct `text`, then takes 300 rows from
+`open_rows` and 900 from `closed_rows` (quotas 1200 × 1/4 and 1200 × 3/4),
+each in sort-key order. It then assigns 120 rows to `golden`, 162 of the
+remaining 1080 to `eval`, and the other 918 to `train`. No row of the
+lineage was ever in `train` before, so the lineage check passes. Had the
+snapshots been taken into `train`, the first `assign` would produce a
+`lineage-violation`.
+
+The result, say `ds:sha256:cc33…`, carries the `restricted` class, a
+`first-party` ceiling (the meet of `third-party` and `first-party`), both
+licences, and the `expiresAt` of the `support-chats` snapshot. An
+evaluation that names `ds:sha256:cc33…#golden` with a `third-party` judge
+is refused with `egress-refused`; with a first-party or local judge it runs
+and records `cc33…` and `golden` in its result.
 
 ## Rationale
 
@@ -485,12 +866,28 @@ names the `golden` split of the dataset the view produced (say `ds:sha256:cc33�
 - **Rows only in the hash.** Metadata (name, build time, provenance) is
   outside the hash so that the same rows are one dataset however they were
   produced, while provenance still says how.
-- **`golden` immutable by rule.** The most common evaluation failure is
-  contamination. A reserved, view-proof split plus a leakage check is the
-  smallest mechanism that makes a reference set meaningful.
+- **A canonical form with no free choices.** JCS fixes the bytes of each
+  row; sorting by a required string `id` makes storage order irrelevant;
+  wrapping the row as `{"row", "split"}` keeps the split from colliding with
+  a row member. Test vectors let a second implementation check itself.
+- **Row fingerprint without the id.** A leakage check keyed on ids is
+  defeated by copying a row under a new id; one keyed on content is not.
+- **Hash-ordered sampling, integer weights.** A sort key derived from the
+  seed, the step and the row content gives the same sample in every
+  language without naming a PRNG; integer weights and largest-remainder
+  quotas avoid floating-point disagreement over who gets the last row.
+- **`golden` immutable by rule, `unassigned` by default.** The most common
+  evaluation failure is contamination. A split that no view step can touch,
+  a lineage check by content, and snapshots that start outside `train` are
+  the smallest mechanism that makes a reference set meaningful and still
+  lets one be created.
 - **Meet for rights.** Taking the strictest of the inputs is the only rule
   that cannot leak: any looser rule lets a view launder a restricted row
-  into a dataset that is then sent out.
+  into a dataset that is then sent out. Across records of one fingerprint,
+  `read` is not part of the meet, so that registering a record cannot be
+  used to lock readers out.
+- **Absolute retention.** An expiry instant set once at the snapshot and
+  carried down as a minimum cannot be extended by rebuilding.
 - **Reuse of the exposure order.** `local`, `first-party`, `third-party`
   already govern judges in AIP-65; reusing them means one mental model and
   one check. A finer taxonomy (per-jurisdiction, per-contract) is left to
@@ -498,9 +895,10 @@ names the `golden` split of the dataset the view produced (say `ds:sha256:cc33�
 - **Alternatives considered.** Adopting an existing dataset-card format
   wholesale (it describes, it does not freeze or gate egress); an
   executable view language (cannot be hashed or replayed safely); modelling
-  rights as an AIP-53 access class only (read access, but not egress).
-  An existing machine-readable dataset metadata vocabulary is mapped for the
-  descriptive fields in an informative annex (Annex A), not made normative.
+  rights as an [AIP-53](/docs/aip-53) access class only (read access, but
+  not egress). An existing machine-readable dataset metadata vocabulary is
+  mapped for the descriptive fields in an informative annex (Annex A), not
+  made normative.
 - **Per-row rights, not adopted.** A class per row would let a dataset be
   both loose and strict, but every consumer would then have to filter before
   every send, and one missed filter is a leak. One class per dataset with
@@ -509,16 +907,18 @@ names the `golden` split of the dataset the view produced (say `ds:sha256:cc33�
 ## Reference Implementation
 
 None is published yet. This is a Draft; a conforming reference needs the
-canonical fingerprint (§2), the view interpreter (§3), the rights meet and
+canonical fingerprint and its test vectors (§2), the row index and lineage
+check (§2), the view interpreter (§3), the rights meet, widening grants and
 the egress check (§5), and the evaluation link (§6). The AIP will move to
 Review when one exists and is used by a host.
 
 ## Backwards Compatibility
 
-Additive. [AIP-65](/docs/aip-65) manifests that name a `dataset` file path
-keep working (§6); they simply carry no fingerprint, rights or provenance.
-[AIP-61](/docs/aip-61) is unchanged: a corpus source reuses the connector
-shape without altering what an inference connector is.
+Additive. [AIP-65](/docs/aip-65) evaluations that name a `dataset` file
+path keep working (§6); they simply carry no fingerprint, rights or
+provenance. The AIP-65 amendments are additive. [AIP-61](/docs/aip-61) is
+unchanged: a corpus source uses `ConnectorAuth` as it is, without altering
+what an inference connector is.
 
 ## Security Considerations
 
@@ -526,42 +926,60 @@ shape without altering what an inference connector is.
   recorded, and refuses rather than falls back. A provider re-pointed by an
   operator cannot widen a dataset's audience.
 - **Rights laundering.** A view, a mix or a tool cannot lower a class; only
-  a recorded, owner-signed widening can. A host MUST treat a tool step that outputs a dataset with a lower class than its inputs as an error; a tool's declared inputs are those the host actually gave it, not its own claim.
-- **Contamination.** `golden` immutability and the train/golden check
-  protect the integrity of evaluation; a host SHOULD also check near
-  duplicates, which exact-match fingerprints do not catch.
+  a widening grant approved through AIP-7 by an owner of every root corpus
+  can. A tool output with looser rights than its inputs is refused (§3),
+  and a tool's inputs are those the host gave it, not its own claim.
+- **Denial by registration.** Registering a record requires read access,
+  and a record cannot narrow who may read; it can only add a stricter
+  class, ceiling or expiry, which reflect real terms of its source.
+- **Contamination.** `golden` immutability and the lineage check by row
+  fingerprint protect evaluation; a host SHOULD also check near duplicates,
+  which exact fingerprints do not catch. The check sees only datasets the
+  host knows.
 - **Golden leakage by egress.** Rows sent to a third-party judge can be
-  retained by the provider and contaminate later models; keep `golden` at a
-  `local` or `first-party` ceiling when it must stay uncontaminated.
-- **Tampering.** Fingerprints are verified on fetch from any store. A
+  retained by the provider and contaminate later models. Rights are per
+  dataset, so a `golden` that must stay uncontaminated belongs in a dataset
+  of its own (a view whose input selects `splits: [golden]`, with `tighten`
+  to a `local` or `first-party` ceiling).
+- **Tampering.** Fingerprints and blob digests are verified on fetch. A
   store that returns rows with a different hash is refused.
 - **Personal data.** A `personal` corpus requires a stated basis and a
-  local-only default ceiling. Retention applies to copies, caches and
-  derived datasets alike; deleting a corpus row obliges the host to
-  invalidate derived datasets that contain it and to mark dependent
-  evaluations stale (§5, "Deleting a corpus row").
+  local-only default ceiling. Retention is an absolute instant inherited by
+  every derived dataset. Deleting a corpus row invalidates the datasets that
+  contain it, deletes the row's bytes from every copy the host controls
+  within a declared period, and marks dependent evaluations stale (§5).
+  Copies already sent are out of the host's reach; the audit log says who
+  received them.
 - **Secrets.** Connector `auth` is a reference, never a value; rows are
   redacted in audit entries (counts and fingerprints, not content).
 - **Prompt injection.** Rows are data. A row's text MUST NOT be able to alter
-  a view, a template or a rights document; templates substitute, they never
-  evaluate.
+  a view, a template or a rights document; templates substitute, never
+  evaluate, and never re-scan what they inserted.
 
 ## Open questions
 
 1. **Signed evaluation attestation.** Should an evaluation's result be a
    signed attestation ("this score, on these rows, by this host") so that a
-   third party can verify it? It is out of scope for v1: it needs a key and
-   trust model that this AIP does not define. Recommendation: keep it out of `dataset/v1`, and specify it as a
-   separate AIP once a reference implementation shows which fields a verifier
-   needs. The fingerprint recorded in the evaluation (§6) is the hook it
-   would sign.
+   third party can verify it? It needs a key and trust model that this AIP
+   does not define. Recommendation: keep it out of `dataset/v1`, and specify
+   it as a separate AIP once a reference implementation shows which fields
+   a verifier needs. The fingerprint recorded in the evaluation (§6) is the
+   hook it would sign.
+2. **Lineage across hosts.** The row index and the lineage check cover only
+   datasets one host knows. Should hosts exchange the row fingerprints of
+   their `golden` splits (which reveal no content) so that a dataset built
+   elsewhere can be checked against them?
+3. **Per-split rights.** Rights are per dataset, so a `golden` with a
+   stricter ceiling lives in a dataset of its own. Should `dataset/v1` allow
+   a per-split egress ceiling instead, at the cost of a split check at every
+   send?
 
 ## See also
 
-- [AIP-61 INFERENCE-ENDPOINT](/docs/aip-61) (connectors),
+- [AIP-61 INFERENCE-ENDPOINT](/docs/aip-61) (connectors, `local-only`),
   [AIP-65 DECISION](/docs/aip-65) (exposure classes, labelled datasets,
-  evaluation), [AIP-15 WORKFLOW](/docs/aip-15), [AIP-7 GOVERNANCE](/docs/aip-7),
-  [AIP-53 APP](/docs/aip-53).
+  evaluation), [AIP-7 GOVERNANCE](/docs/aip-7) (approvals, canonical JSON),
+  [AIP-15 WORKFLOW](/docs/aip-15).
 
 ## Annex A: alignment with Croissant (informative)
 
@@ -579,9 +997,11 @@ The mapping of descriptive fields is approximate:
 | `source` (connector, `baseUrl`, `path`) | `distribution` (`FileObject`, `FileSet`) |
 | `provenance` | `prov:wasDerivedFrom` and related provenance terms |
 | `splits` | a `recordSet` split, as Croissant defines splits |
-| `fingerprint` | `sha256` on the distribution |
+| `fingerprint` | no equivalent |
 
+Croissant's `sha256` on a distribution hashes the bytes of a file, not the
+canonical rows of §2, so the fingerprint is not mapped to it; a host MAY
+export the fingerprint as an extension property in its own namespace.
 Croissant has no equivalent of the egress ceiling, the data class, the
 `golden` immutability rule or the view, so those fields have no mapping and
 are not exported. The AIP-83 document stays the source of truth.
-
