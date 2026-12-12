@@ -11,7 +11,7 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/42
 layer: identity
 package: "@agentproto/agent"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/agent
-version: 1.1.0
+version: 1.0.0
 updated: 2026-12-11
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 42 |
 | Title | AGENT (agent/v1): base runnable agent primitive |
 | Status | Stable |
-| Version | 1.1.0 |
+| Version | 1.0.0 |
 | Type | Schema |
 | Domain | agents.sh |
 | Requires | [AIP-9](/docs/aip-9) (runtime), [AIP-14](/docs/aip-14), [AIP-15](/docs/aip-15), [AIP-17](/docs/aip-17), [AIP-23](/docs/aip-23), [AIP-25](/docs/aip-25), [AIP-37](/docs/aip-37), [AIP-38](/docs/aip-38), [AIP-39](/docs/aip-39), [AIP-41](/docs/aip-41) |
@@ -229,6 +229,7 @@ YAML frontmatter, delimited by `---` lines. All fields are case-sensitive.
 | `publish` | object | `{ visibility: private }` | Registry publish config. |
 | `tags` | string[] | `[]` | Free-form discovery tags. |
 | `metadata` | object | `{}` | Free-form, namespaced under `<vendor>`. See [Vendor extensions](#vendor-extensions). |
+| `behaviors` | object | `{}` | Draft amendment. Per-agent behaviours defined by other AIPs, keyed by spec id. See [Behaviors](#behaviors-2026-12-11-amendment-draft). |
 
 ### Model
 
@@ -340,66 +341,6 @@ Hook values are action-ref(s) — single ref or array. Hooks fire
 per [AIP-37 LIFECYCLE](/docs/aip-37) event. Errors in hooks are
 logged but do NOT abort the conversation.
 
-### Follow-ups
-
-> **Draft AIP-42 amendment** (2026-12-11). *Normative identifiers
-> (field names, literals) are English and final.*
-
-An agent MAY declare how follow-ups apply to it in an optional
-`followups` block (`inline | ref | file`, like every composable block).
-The semantics of the keys belong to the FOLLOW-UP AIP proposed in
-agentproto/agentproto#237; this AIP only admits the block into the closed
-frontmatter schema and fixes its shape. A host that does not implement
-follow-ups MUST reject a manifest that carries the block (the schema is
-closed) rather than ignore it. The block is the unit of composition: it
-can be written once in a shared file and referenced by many agents, each
-overriding leaves. The values below are examples, not defaults.
-
-```yaml
-followups:
-  enabled: true
-  principal: owner                  # the AIP-80 principal for its waits
-  commitments:
-    default_due: P1D                # when the agent gives none
-    max_redates: 2
-    max_idle_wakes: 2
-  waits:
-    act_within: P1D
-    max_rerequests: 2
-  escalation: [supervisor, principal]
-  watch: false                      # the optional lens
-  tunable:                          # what the agent itself may change
-    commitments.default_due: { min: PT1H, max: P7D }
-```
-
-- `enabled` is a boolean. `principal` is an AIP-80 principal name.
-  `commitments.default_due`, `waits.act_within` are ISO 8601 durations;
-  `commitments.max_redates`, `commitments.max_idle_wakes`,
-  `waits.max_rerequests` are non-negative integers. `escalation` is an
-  ordered list of role names. `watch` is a boolean. `tunable` maps a
-  dotted key of this block to `{ min, max }` bounds in the key's own
-  type.
-- All keys are optional; the block's own schema is closed, so an unknown
-  key is a validation error.
-- An agent MAY change a value listed under `tunable`, within its bounds,
-  through the host's tune operation. The change is stored per agent
-  identity, applies from the agent's next session, and an operator can
-  reset or pin any value.
-- An agent MUST NOT be able to set `enabled: false`, shorten its
-  `escalation`, raise a bound, or tune a key that is not listed. Asking
-  for any of these is a request to its principal, not a write.
-- Budgets and the re-presentation schedule are per principal and live in
-  host configuration, never in this block.
-
-Frontmatter additions: the Optional fields table gains
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `followups` | followups-block | absent | How follow-ups apply to this agent. See [Follow-ups](#follow-ups). |
-
-and the TypeScript shape gains `followups?: FollowupsBlock`. The
-amendment is additive: a manifest without the block is unchanged.
-
 ### Vendor extensions
 
 Vendor-specific fields live under `metadata.<vendor>`. Hosts MUST
@@ -409,6 +350,47 @@ AIP. The frontmatter schema is closed (`additionalProperties: false`),
 so a vendor key at the top level is a validation error, never an
 extension point. This AIP is the source of truth; vendor namespaces are
 advisory.
+
+### Behaviors (2026-12-11 amendment, draft)
+
+Some AIPs define how a host treats an agent, rather than what the agent
+is: for example [AIP-81](/docs/aip-81) (FOLLOW-UP) defines how an
+agent's commitments come due and how far the agent may tune that. Such
+a setting belongs with the agent's definition, and the schema is closed,
+so without a dedicated field each such AIP would have to amend this one
+and copy its block here. The `behaviors` field is that one dedicated
+field:
+
+```yaml
+behaviors:
+  follow-up/v1:            # the spec id of the AIP that owns the block
+    enabled: true
+    commitments: { default_due: P1D }
+```
+
+- `behaviors` is a map. Each key is the **spec id** of an AIP that
+  defines a per-agent behaviour (the `specId` of `names.json`, for
+  example `follow-up/v1`). Its value is that AIP's block, defined and
+  validated **only** by that AIP; this AIP never restates a block.
+- A host MUST refuse to load a manifest whose `behaviors` carries a key
+  it does not implement, instead of ignoring it: a dropped behaviour
+  silently changes how the agent is treated (for example, its
+  escalation route). A host MAY offer an operator override that loads
+  the agent with that behaviour disabled, and says so.
+- A block composes like the rest of the manifest: `extends` merges it
+  key by key (child leaves win), and a block MAY be written as
+  `inline | ref | file`.
+- A behaviour that must hold whatever the manifest says (a host-wide
+  floor) is host configuration, not a `behaviors` entry. The AIP that
+  owns the key says which of its values an agent, or its author, may
+  set.
+
+This amendment is additive: a manifest without `behaviors` is
+unchanged, and a validator that does not know it already rejects the
+field (the schema is closed). The schema in `resources/aip-42/draft`
+carries it. The reference implementation does not read `behaviors` yet;
+the amendment becomes part of the Stable text, with a version bump,
+when it does.
 
 ### Session configuration is not an AGENT field
 
@@ -830,4 +812,3 @@ The reference implementation is [`@agentproto/agent`](https://github.com/agentpr
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
-| 1.1.0 | 2026-12-11 |  |
