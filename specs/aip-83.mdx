@@ -20,7 +20,7 @@ layer: host
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approvals that put a widening grant or a golden designation in force, canonical JSON), [AIP-61](/docs/aip-61) (INFERENCE-ENDPOINT: `ConnectorAuth` for a corpus source, and the `local-only` privacy profile that bounds egress), [AIP-65](/docs/aip-65) (DECISION: the exposure classes an egress ceiling is checked against, and the labelled dataset an evaluation reads) |
 | Amends (see [Required amendments](#required-amendments)) | AIP-65 |
-| Composes with | [AIP-15](/docs/aip-15) (WORKFLOW: a tool step that produces a dataset) |
+| Composes with | [AIP-15](/docs/aip-15) (WORKFLOW: a tool step that produces a dataset), [AIP-53](/docs/aip-53) (APP: access classes, considered as an alternative for read rights) |
 | Created | 2026-12-12 |
 | Reference implementation | none published yet (see [Reference Implementation](#reference-implementation)) |
 
@@ -137,7 +137,9 @@ Data classes, ordered from least to most restricted:
 - `personal`: relates to identifiable people; the strictest class.
 
 `read: "host"` means every principal the host authenticates; a list means
-those principals only.
+those principals only. The default of `read` is `"host"` for `open`, and for
+`restricted` and `personal` the corpus's `owners`; a wider `read` on those
+classes is a recorded choice of the owners.
 
 A host MUST reject a corpus (`corpus-invalid`) that has an empty `owners`,
 that declares `dataClass: personal` without `basis`, that declares
@@ -146,6 +148,18 @@ that declares `dataClass: personal` without `basis`, that declares
 default ceiling of its class (§5): widening applies to a dataset, never to
 a corpus. Licences inform audit and display; this AIP does not decide their
 mutual compatibility.
+
+**Governance of corpora.** Declaring a corpus, and changing its `owners`,
+`dataClass`, `licence` or `rights`, are acts of a principal the operator has
+authorised to do so; no other principal may. A host MUST confine `file`
+paths to roots the operator has allowed, MUST restrict `baseUrl` to hosts
+the operator has allowed, and MUST NOT send a `tokenRef`'s secret to a host
+it is not bound to. A corpus declared by an agent session is at most
+`restricted` until an owner states otherwise. Lowering a class, declaring
+`open`, or widening rights on an existing corpus is a loosening and is done
+through an [AIP-7](/docs/aip-7) approval of the corpus's owners, as a
+widening grant is (§5). A host MUST record each of these acts in its audit
+log.
 
 **Connectors.** `source` has the shape of an [AIP-61](/docs/aip-61)
 connector registration, `{connector, baseUrl, auth?}`, plus a `path`, and
@@ -291,11 +305,20 @@ bytes (48 bytes):
 Row fingerprint, equal for both:
 `sha256:70643ed6db18e5cabda06ee9928ac312c77034e2ef3cbc6406302949308c2178`.
 
+**Value domains.** A "day" is 86 400 seconds, UTC. `weight` is a finite
+number above 0, `maxDays` a positive integer, and `seed` an integer from 0
+to 2^32−1. A row or view value that is not representable in JSON (YAML
+`.nan`, `.inf`) makes the document invalid, and an integer outside
+±(2^53−1) MUST be given as a string, since canonical JSON rounds it.
+
 **Records over one fingerprint.** The same rows can be built twice with
 different provenance and rights. A host keeps every `Dataset` record it
-creates or registers for a fingerprint. Registering a new record over a
-fingerprint the host already holds requires `read` on its effective rights;
-otherwise the host answers `not-readable` (§5). The **effective rights** of
+creates or registers for a fingerprint. A registration by a principal
+without `read` on the effective rights of a fingerprint the host already
+holds is not refused: the host records it as a record private to the
+registrant (its `read` limited to the registrant, no effect on anyone
+else's access) and does not say whether the fingerprint was already held,
+so registering reveals nothing about what the host stores. The **effective rights** of
 a fingerprint are computed in two steps:
 
 1. **Meet of the records.** `dataClass`, `egress` and `retention` are the
@@ -336,7 +359,10 @@ rows and sets `provenance.builtBy` to the registrant. Then:
 
 An import therefore cannot shed the rights or the lineage of rows the host
 already knows, whatever it claims, and rows the host cannot trace start at
-the strictest class until their owners widen them (§5). Finding a corpus
+the strictest class until their owners widen them (§5). A widening of an `import:` root beyond `local` needs the operator's
+co-approval in addition to the registrant's, since a registrant who
+slightly alters known rows is not traced to their corpus (see Security
+considerations). Finding a corpus
 through the row index tells the registrant that some of its rows are in
 that corpus, and nothing else.
 
@@ -389,7 +415,14 @@ of a dataset D by a principal P, the **constraining golden sets** are:
 - the `golden` of a dataset in D's lineage that carries a **golden
   designation** in force (below).
 
-A `golden` stops constraining when its dataset is invalidated or expired.
+An undesignated `golden` stops constraining when its dataset is
+invalidated or expired. A **designated** golden keeps constraining through
+its row fingerprints when its dataset is invalidated or expired, minus the
+row whose removal caused it (the host keeps those fingerprints as
+constraint-only entries; for a `personal` row see Retention). A designation
+passes to the dataset rebuilt without the removed row when its owners
+re-designate it. Only an owner of the corpus, or the operator, may request
+the removal of a corpus row.
 The **comparable sets** for P are D itself and the datasets of D's lineage
 that P may read (§5).
 
@@ -403,7 +436,10 @@ When it builds or registers D, the host MUST refuse it
    or a row fingerprint in D's `golden` is in the `calibration` of a
    comparable set.
 
-The refusal names the rule and the ids of D's rows that break it. It names
+The refusal names the rule and, when P may read what the rows collided with or the
+collision is with a designated golden, the ids of D's rows that break it;
+otherwise it names the rule only, and a host SHOULD rate-limit refusals
+per principal. It names
 another dataset only if P may read it, and otherwise reveals only that
 those rows of D are in the lineage's training data or in a designated
 golden set: a designation is a statement by the owners that rows equal to
@@ -736,7 +772,9 @@ record added, a grant recorded or revoked, corpus rights narrowed, a
 licence or consent withdrawn), a host MUST re-derive the effective rights
 of every dataset below, in either direction. An `inherit: true` grant thus
 reaches datasets derived before it was recorded, and loses them when it is
-revoked.
+revoked. When corpus rights or an ancestor's rights tighten, a grant whose
+fields exceed the new meet is suspended down to that meet until its
+approvers approve it again.
 
 **Approvals.** A widening grant (below) and a golden designation (§2) are
 put in force through [AIP-7](/docs/aip-7) approval requests, one per corpus
@@ -758,8 +796,13 @@ payload, and its approve `signature` MUST have as signer an owner of its
 corpus as the corpus lists `owners` at that moment; the host copies that
 signer into `approver` and never takes it from the requester. If any check
 fails, nothing is consumed or recorded, and the host returns the AIP-7
-consume error code or `not-owner`. A consumed approval admits one record
-only. A record so written stays in force, with its approvals in the
+consume error code or `not-owner`. The host is the requester of these approvals, acting for the principal
+that asked, and consumes them as that requester (AIP-7 "Consume"). Each
+request MUST carry a bounded `expiresAt`, and an interface that shows it to
+an approver MUST render the pinned payload, not a free-text preview. The
+host MUST make the step all-or-nothing across a crash (an intent journal
+or a replay that finishes or cancels it). A consumed approval admits one
+record only. A record so written stays in force, with its approvals in the
 `consumed` state, until it is revoked or retired; a later change of a
 corpus's `owners` does not affect it. A host MUST record each act and each
 change of state in its audit log.
@@ -809,7 +852,9 @@ governed by `read` alone, and the egress check does not apply to it.
 rendered from them, across the boundary of the host's own process and
 storage to a recipient: a model (on a local endpoint or at a provider), a
 remote service (a judge, a teacher model, a hosted tuner), an export to
-storage the host does not control. A model session that reads a dataset
+storage the host does not control. Passing rows to a workflow tool that runs outside the host's process and
+storage (a remote sandbox, a hosted service) is a send to the exposure of
+the place it runs. A model session that reads a dataset
 sends the rows it reads to its model; the session's resolved endpoint is
 the recipient.
 
@@ -847,8 +892,16 @@ The check MUST run at every send, not only at configuration, so re-pointing
 a role to a more exposed provider produces a refusal instead of a silent
 widening. A refusal is an explicit result (`egress-refused`), never a
 fallback to a different recipient, and does not say which step refused.
-For any send made by a session bound with the AIP-61 `privacy: local-only`
-profile, the effective `maxExposure` is `local`.
+Where the recipient is a judge inside an AIP-65 ladder, the refusal makes
+that rung `policy-denied` as AIP-65 §6 does for an over-exposed judge and
+the ladder continues; `egress-refused` is the result when no rung can
+proceed. For any send made by a session bound with the AIP-61 `privacy: local-only`
+profile, the effective `maxExposure` is `local`. An endpoint that AIP-61
+counts as `local-only` because it is operator-hosted or private is
+`first-party` here, so a `local-only` session cannot receive rows from it;
+that is intended, since the ceiling bounds where rows go, not how an
+endpoint is classified. "The user" in AIP-61's direct-account rule is the
+data's owner or the operator, never an arbitrary caller.
 
 **Golden rows and egress.** Rights are per dataset, so a `golden` split
 shares the ceiling of the dataset it sits in. A designated `golden` that
@@ -881,7 +934,7 @@ When a host deletes the bytes of a row of a `personal` dataset (by expiry
 or by deletion below), it MUST also remove that row's fingerprint from the
 row index entries and the kept records of every dataset whose copy it
 deleted; the corpus entry, with its `firstReadAt`, goes once no held
-dataset contains the row. For other classes the row index MAY be kept.
+dataset contains the row. For other classes the row index MAY be kept once the bytes are deleted.
 
 **Deleting a corpus row.** When a row is removed from a corpus (a deletion
 request, a withdrawn consent), a host MUST:
@@ -893,7 +946,8 @@ request, a withdrawn consent), a host MUST:
 2. invalidate, transitively, every dataset derived from an invalidated one;
 3. delete the row's bytes, and blobs only it references, from every stored
    copy the host controls (the storage of each invalidated dataset, caches,
-   exports it holds), within a deletion period the host declares, and
+   exports it holds), within a deletion period the host declares and
+   publishes in its configuration (at most 30 days for `personal` rows), and
    record when it did so;
 4. remove the row's fingerprint from the row index, whatever the class;
 5. mark every [AIP-65](/docs/aip-65) evaluation result whose dataset
@@ -970,7 +1024,7 @@ A host claiming `dataset/v1`:
    other rows (§2).
 3. MUST NOT change a dataset in place; every change is a new fingerprint
    (§2).
-4. MUST keep the row index with `firstReadAt`, and run the lineage check of
+4. MUST keep the row index with `firstReadAt` (except as §5 "Retention" removes entries for `personal` rows), and run the lineage check of
    §2 by row fingerprint at every build and registration against the
    constraining golden sets and comparable sets, refusing with
    `lineage-violation` and revealing no more than §2 allows; MUST honour a
@@ -1128,7 +1182,7 @@ the host first read the earliest of its rows). An evaluation that names
   builder protects nothing shared. Owner designation, with retirement,
   makes the shared constraint a governed act, like widening.
 - **Approvals consumed at recording.** AIP-7 approvals are single-use, so
-  a record is put in force by consuming them, as AIP-82 does for a
+  a record is put in force by consuming them, as [AIP-82](/docs/aip-82) does for a
   mandate; the consumed approvals and the record are the evidence.
 - **Reuse of the exposure order.** `local`, `first-party`, `third-party`
   already govern judges in AIP-65; reusing them means one mental model and
@@ -1182,6 +1236,15 @@ what an inference connector is.
   which exact fingerprints do not catch. The check sees only datasets the
   host knows, and binds other principals only through a designated
   `golden`.
+- **Slightly altered import.** A registrant who reads restricted rows and
+  alters them slightly is not traced to their corpus by exact row
+  fingerprints. The imported dataset starts `personal`, `local`, and a
+  widening of its `import:` root beyond `local` needs the operator's
+  co-approval; near-duplicate checks (a SHOULD above) are the only further
+  defence, and this residual is accepted for `dataset/v1`.
+- **Licences do not gate egress.** `licences` is for display and audit; a
+  host SHOULD warn when a send's recipient is outside what a licence in the
+  set permits, but the egress ceiling alone refuses.
 - **Denial by golden.** Only owners can make a `golden` bind other
   principals, and they can retire it; a principal's own `golden` binds
   only that principal. A `lineage-violation` names only the builder's own
