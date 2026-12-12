@@ -23,7 +23,7 @@ updated: 2026-12-11
 | Version | 1.1.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval requests whose transport and decision channels this AIP composes with) |
-| Composes with | [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front) |
+| Composes with | [AIP-46](/docs/aip-46) (SESSION: the `session-input` subject), [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-58](/docs/aip-58) (RUN: the `run-input` subject), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front), [AIP-81](/docs/aip-81) (FOLLOW-UP: re-presents unanswered asks) |
 | Created | 2026-11-30 |
 | Packages (ref-impl) | `@agentproto/reach`, `@agentproto/reach-telegram`, `@agentproto/runtime` (`reach`) |
 | Adjacent specs | MCP elicitation (a transport, never an authority); AIP-DELIVERY-TRIAGE (producer to session inbox, a different stage) |
@@ -368,12 +368,13 @@ the adapter is. It is the prerequisite of the unified ask: a permission
 and an approval ride the same route, and adapters gain a way to hand an
 answer back without each growing its own decide path.
 
-### Re-presentation, `question` and `run-input` subjects, reserved options (2026-12-11 amendment)
+### Re-presentation, subject registry, option labels, reserved options (2026-12-11 amendment)
 
-> **Draft AIP-80 amendment** (2026-12-11). *Normative identifiers
-> (field names, literals, reason strings) are English and final.* It
-> serves the FOLLOW-UP AIP proposed in agentproto/agentproto#237. Nothing
-> here changes a host that does not use it.
+> **AIP-80 amendment** (2026-12-11, version 1.1.0). *Normative
+> identifiers (field names, literals, reason strings) are English and
+> final.* It serves [AIP-81](/docs/aip-81) (FOLLOW-UP), whose waits
+> present an unanswered ask again, but every part is usable without it.
+> Nothing here changes a host that does not use it.
 
 #### Re-presenting an ask for the same subject
 
@@ -404,24 +405,61 @@ routing, because the key names the subject.
 - Whether and when to re-present is the producer's policy, never this
   AIP's.
 
-#### `question` and `run-input` subjects
+#### The subject registry
 
-`ask.ref` names an approval id, a permission id or a question id. This
-amendment states the two further subject kinds and their judges:
+`ask.ref` names what the answer is for, and the subject's `dedupeKey`
+routes the answer to a judge. Rather than a closed list of subjects in
+this text, a host keeps a **subject registry**: one entry per subject
+kind, stating
 
-| Subject kind | `dedupeKey` | Judge |
-|---|---|---|
-| `question` | `question:<id>` | The producer's question judge: it validates the option against the options the ask offered, records the answer with the answering channel and actor, and refuses with a named refusal otherwise. |
-| `run-input` | `run-input:<id>` | The run engine that parked the step awaiting input: the answer is applied as the step's input. |
+- the kind (`approval`, `question`, ...);
+- its `dedupeKey` prefix (`<kind>:`, followed by the subject id);
+- its judge: the component that applies an answer;
+- whether its judge supports the reserved options `snooze:<id>` and
+  `drop` (below).
 
-- A host that has no judge for one of these kinds answers `no_judge`;
-  the answer is never dropped into another judge.
-- As for approvals, an adapter's answer counts only when its surface is a
-  declared channel for the subject; an unlisted surface is refused
+The kinds named so far:
+
+| Kind | `dedupeKey` | Judge | Reserved options |
+|---|---|---|---|
+| `approval` | `approval:<id>` | The [AIP-7](/docs/aip-7) approval engine. | When the host implements them; `drop` cancels, never denies. |
+| `permission` | `permission:<id>` | The host's permission registry. | Host choice. |
+| `question` | `question:<id>` | The producer's question judge: it validates the option against the options the ask offered, records the answer with the answering channel and actor, and refuses with a named refusal otherwise. | Host choice. |
+| `run-input` | `run-input:<id>` | The run engine that parked the step awaiting input ([AIP-58](/docs/aip-58) `input-required`): the answer is applied as the step's input. | Host choice. |
+| `session-input` | `session-input:<sessionId>` | The session itself ([AIP-46](/docs/aip-46)): the answer is delivered as the human's next input to a session whose harness raised an `agent-prompt`. | Host choice. |
+
+- `approval`, `permission` and `question` are the subjects this AIP
+  already named; `run-input` and `session-input` are new. A host MAY
+  register further kinds (for example a remote task waiting on input)
+  by configuration; it MUST NOT reuse a prefix for two kinds.
+- A key whose prefix is not registered is refused `unknown_subject`; a
+  registered kind with no judge on this host is refused `no_judge`. An
+  answer is never dropped into another kind's judge.
+- As for approvals, an adapter's answer counts only when its surface is
+  a declared channel for the subject; an unlisted surface is refused
   `channel_not_declared`.
 - A question's answer is not a decision on an approval and is not
   signed, but a host that keeps an AIP-7 audit chain SHOULD append it
-  there (`question:answered`, see the AIP-7 follow-up amendment).
+  there (AIP-81 names the action for the questions its ledger holds).
+
+#### Option labels
+
+`ask.options` are ids, which is what an answer carries. A producer that
+wants the human to read something other than the id adds OPTIONAL
+`ask.labels`, a map from option id to a one-line label:
+
+```ts
+interface ReachAsk {
+  ref: string
+  options: string[]
+  labels?: Record<string, string>   // option id -> label shown to the human
+}
+```
+
+- An adapter that renders options SHOULD show the label when one is
+  given and MUST still return the option id in its answer.
+- An adapter that ignores `labels` shows the ids, as before. A label
+  never changes what an answer means; the judge only sees the id.
 
 #### Reserved option ids
 
@@ -441,6 +479,8 @@ declares support for them:
   keep the subject's own options and then these, in this order.
 - `snooze` and `drop` are human acts: no agent-callable surface may
   produce them.
+- Reserved options SHOULD carry `labels` (for example "Remind me
+  tomorrow", "Stop asking"), since their ids are not meant to be read.
 
 ### Conformance
 
@@ -474,6 +514,10 @@ A host conforms to `reach/v1` when:
 10. A host that offers `snooze:<id>` or `drop` offers them only for
     subjects whose judge supports them, and neither is producible by an
     agent-callable surface.
+11. A host routes every answer through its subject registry: an
+    unregistered prefix is refused `unknown_subject`, a kind without a
+    judge `no_judge`, and an adapter answer carries the option id even
+    when a label was shown.
 
 ## Rationale
 
@@ -581,4 +625,4 @@ named refusals).
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
-| 1.1.0 | 2026-12-11 |  |
+| 1.1.0 | 2026-12-11 | Amendment for [AIP-81](/docs/aip-81): re-presentation of an ask (`ordinal`, close of the previous presentation), the subject registry with the `run-input` and `session-input` kinds, optional option `labels`, reserved option ids `snooze:<id>` and `drop`. Additive. |
