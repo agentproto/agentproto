@@ -595,6 +595,61 @@ a ROUTINE that still carries it fails validation, and the fix is a rename of
 the key. The reference implementation keeps reading `adapter` until its next
 breaking release (AIP-70 §4).
 
+### The 2026-12-11 dated-schedule amendment (draft)
+
+Adds a one-time schedule and an optional end to any schedule, so that a
+routine can stand for something that happens once or for a while, and
+then stops by itself. Motivated by [AIP-81](/docs/aip-81) (a commitment
+due at a date), but nothing here is specific to it. Every field is
+optional; a ROUTINE that carries none of them is unchanged.
+
+```yaml
+# kind: at — fires once, at one instant
+schedule:
+  kind: at
+  at: "2026-12-18T14:00:00+01:00"   # RFC 3339, with an offset
+  catchup: one                      # skip | one, default skip
+
+# on any routine, any kind
+expires_at: "2027-03-31T00:00:00Z"  # no fire after this instant
+max_runs: 10                        # no fire after this many fires
+purpose: { ref: "<AIP-54 ref>" }    # the record this routine exists for
+```
+
+- **`kind: at`** fires once, at `at`. A fire missed while the host was
+  down follows `catchup` (`all` is meaningless for one instant and is
+  not accepted). After its fire, or once its instant has passed under
+  `catchup: skip`, the routine is complete.
+- **`expires_at`** and **`max_runs`** end any routine: no fire happens
+  after `expires_at`, nor after `max_runs` fires (fires that ended in
+  failure count). When both are present, the first reached wins.
+- A routine that is complete or ended is **ended, not deleted**. Ended
+  is host state, not the `enabled` field: the host stops firing it,
+  keeps its history, and records `ended: { at, reason }` with reason
+  `fired` (a `kind: at` routine fired, or its instant passed),
+  `expired` (`expires_at` reached) or `max-runs`. `enabled` keeps the
+  value a person set (§Routine sources). Changing the bounds
+  (`expires_at`, `max_runs`, `at`) in the file clears the ended state
+  if the new bounds allow a fire.
+- Edge cases: a fire counts when it starts, and retries of one fire
+  are the same fire (§Retry); `expires_at` before `at` means the
+  routine never fires; `max_runs` on `kind: at` is redundant and
+  allowed; a missed fire whose catch-up would happen after `expires_at`
+  is dropped.
+- **`purpose`** is an AIP-54 ref to the record the routine exists for.
+  This AIP gives the ref no meaning; a host MAY retire the routine when
+  that record closes, and MAY require a `purpose`, an `expires_at` or a
+  `max_runs` on routines that it lets agents create. Requiring them for
+  routines authored in files would break valid routines, so this AIP
+  does not.
+- Backward compatibility: the ROUTINE schema is closed, so a validator
+  that does not know this amendment already rejects these fields and
+  the `at` kind rather than ignoring them. Ignoring `expires_at` would
+  turn a bounded routine into a permanent one.
+- The schema in `resources/aip-41/draft` carries these fields. The
+  reference implementation does not implement them yet; this amendment
+  becomes part of the Stable text, with a version bump, when it does.
+
 ## Security considerations
 
 `ROUTINE.md` is **declarative and load-time governed**:
