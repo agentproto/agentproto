@@ -10,7 +10,7 @@ requires: [1, 7]
 discussions-to: https://github.com/agentproto/agentproto/discussions
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 layer: host
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-11
 ---
 
@@ -20,10 +20,10 @@ updated: 2026-12-11
 | Title | REACH (reach/v1): messages, asks, adapters, routes, and receipts for reaching the human |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval requests whose transport and decision channels this AIP composes with) |
-| Composes with | [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front) |
+| Composes with | [AIP-46](/docs/aip-46) (SESSION: the `session-input` subject), [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-58](/docs/aip-58) (RUN: the `run-input` subject), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front), [AIP-81](/docs/aip-81) (FOLLOW-UP: re-presents unanswered asks) |
 | Created | 2026-11-30 |
 | Packages (ref-impl) | `@agentproto/reach`, `@agentproto/reach-telegram`, `@agentproto/runtime` (`reach`) |
 | Adjacent specs | MCP elicitation (a transport, never an authority); AIP-DELIVERY-TRIAGE (producer to session inbox, a different stage) |
@@ -368,6 +368,136 @@ the adapter is. It is the prerequisite of the unified ask: a permission
 and an approval ride the same route, and adapters gain a way to hand an
 answer back without each growing its own decide path.
 
+### Re-presentation, subject registry, option labels, reserved options (2026-12-11 amendment)
+
+> **AIP-80 amendment** (2026-12-11, version 1.1.0). *Normative
+> identifiers (field names, literals, reason strings) are English and
+> final.* It serves [AIP-81](/docs/aip-81) (FOLLOW-UP), whose waits
+> present an unanswered ask again, but every part is usable without it.
+> Nothing here changes a host that does not use it.
+
+#### Re-presenting an ask for the same subject
+
+A producer sometimes shows the same unanswered ask again. Dedupe (one
+`dedupeKey`, at most one human-visible message per adapter) would drop
+the second send, and giving it a new `dedupeKey` would break answer
+routing, because the key names the subject.
+
+- A re-presentation carries an **ordinal**: the envelope gains OPTIONAL
+  `ordinal` (a positive integer, 1 for the first presentation). The
+  adapter's dedupe identity is the pair `(dedupeKey, ordinal)`: the same
+  pair is deduped as before, a higher ordinal is a new message. A message
+  without `ordinal` is ordinal 1.
+- The **subject's key does not change**. An answer to any presentation
+  carries the same `dedupeKey` (`approval:<id>`, `question:<id>`, ...)
+  and is applied to the judge of the subject. An answer to a superseded
+  presentation, if it arrives, is applied exactly like one to the current
+  presentation, and refused `not_pending` once the subject is answered.
+- Before sending presentation *n + 1* the host MUST `close` presentation
+  *n* with outcome `superseded` (on the adapter that acknowledged it,
+  when that adapter can), so that one live presentation exists per
+  subject. A failed `close` does not block the re-presentation.
+- Receipts are kept per `(dedupeKey, ordinal)`. The restart rule is
+  unchanged: a restart MUST NOT re-announce a presentation whose receipt
+  is already kept.
+- This replaces "one `dedupeKey`" by "one `(dedupeKey, ordinal)`" in
+  §Dedupe and in Conformance item 5; a message without `ordinal` reads
+  exactly as before.
+- `close` gains an OPTIONAL third argument, the ordinal of the
+  presentation to close, and the outcome `superseded`:
+  `close?(dedupeKey, outcome, ordinal?)`. Without `ordinal`, `close`
+  retires every presentation of the subject on that adapter, as
+  before.
+- The floor applies to each presentation: an ask that is re-presented
+  still ends with `delivered`, `deferred` or a `reach:undelivered` event.
+- Whether and when to re-present is the producer's policy, never this
+  AIP's.
+
+#### The subject registry
+
+`ask.ref` names what the answer is for, and the subject's `dedupeKey`
+routes the answer to a judge. Rather than a closed list of subjects in
+this text, a host keeps a **subject registry**: one entry per subject
+kind, stating
+
+- the kind (`approval`, `question`, ...);
+- its `dedupeKey` prefix (`<kind>:`, followed by the subject id);
+- its judge: the component that applies an answer;
+- whether its judge supports the reserved options `snooze:<id>` and
+  `drop` (below).
+
+The kinds named so far:
+
+| Kind | `dedupeKey` | Judge | Reserved options |
+|---|---|---|---|
+| `approval` | `approval:<id>` | The [AIP-7](/docs/aip-7) approval engine. | When the host implements them; `drop` cancels, never denies. |
+| `permission` | `permission:<id>` | The host's permission registry. | Host choice. |
+| `question` | `question:<id>` | The producer's question judge: it validates the option against the options the ask offered, records the answer with the answering channel and actor, and refuses with a named refusal otherwise. | Host choice. |
+| `run-input` | `run-input:<id>` | The run engine that parked the step awaiting input ([AIP-58](/docs/aip-58) `input-required`): the answer is applied as the step's input. | Host choice. |
+| `session-input` | `session-input:<promptId>` | The session itself ([AIP-46](/docs/aip-46)): the answer is delivered as the human's next input to a session whose harness raised an `agent-prompt`. `<promptId>` names one prompt (host-generated, unique per prompt), so two prompts of the same session are two subjects. | Host choice. |
+
+- `approval`, `permission` and `question` are the subjects this AIP
+  already named; `run-input` and `session-input` are new and are
+  **draft** (not yet in the reference implementation). A host MAY
+  register further kinds (for example a remote task waiting on input)
+  by configuration; it MUST NOT reuse a prefix for two kinds.
+- A key whose prefix is not registered is refused `unknown_subject`; a
+  registered kind with no judge on this host is refused `no_judge`. An
+  answer is never dropped into another kind's judge.
+- As for approvals, an adapter's answer counts only when its surface is
+  a declared channel for the subject; an unlisted surface is refused
+  `channel_not_declared`.
+- A question's answer is not a decision on an approval and is not
+  signed, but a host that keeps an AIP-7 audit chain SHOULD append it
+  there (AIP-81 names the action for the questions its ledger holds).
+
+#### Option labels (draft)
+
+Not yet in the reference implementation.
+
+`ask.options` are ids, which is what an answer carries. A producer that
+wants the human to read something other than the id adds OPTIONAL
+`ask.labels`, a map from option id to a one-line label:
+
+```ts
+interface ReachAsk {
+  ref: string
+  options: string[]
+  labels?: Record<string, string>   // option id -> label shown to the human
+}
+```
+
+- An adapter that renders options SHOULD show the label when one is
+  given and MUST still return the option id in its answer.
+- An adapter that ignores `labels` shows the ids, as before. A label
+  never changes what an answer means; the judge only sees the id.
+
+#### Reserved option ids
+
+Two option ids have a fixed meaning in every ask whose subject kind
+declares support for them:
+
+| Option id | Meaning |
+|---|---|
+| `snooze:<id>` | "Ask me again later." `<id>` names one of a small set of discrete delays configured in the host (for example `tomorrow`, `3d`, `1w`); an answer carries an option id, never a free parameter. The judge schedules the next presentation; it does not decide the subject. |
+| `drop` | "I no longer want to be asked." The judge withdraws the ask; it does not decide the subject in either direction. For an approval, the judge cancels it (AIP-7), it never denies it. |
+
+- The reservation applies only to subject kinds whose registry entry
+  declares support for them: for those kinds, a producer's own options
+  MUST NOT use these ids. Options of other kinds are unchanged, so an
+  existing producer whose own option happens to be `drop` stays valid.
+- A host MUST NOT offer `snooze:*` or `drop` on an ask whose subject
+  kind does not support them. An answer that carries one of them for
+  such a subject is refused `unknown_option`, leaving the subject
+  pending.
+- They are offered in addition to the subject's own options and never
+  replace them. An adapter with few actions (`actions` capability) SHOULD
+  keep the subject's own options and then these, in this order.
+- `snooze` and `drop` are human acts: no agent-callable surface may
+  produce them.
+- Reserved options SHOULD carry `labels` (for example "Remind me
+  tomorrow", "Stop asking"), since their ids are not meant to be read.
+
 ### Conformance
 
 A host conforms to `reach/v1` when:
@@ -393,6 +523,17 @@ A host conforms to `reach/v1` when:
 8. A host that registers further adapter kinds does so by
    configuration and adapter packages; no adapter kind or instance
    identifier is hardcoded in the decision engine.
+9. A host that re-presents an ask sends the new presentation with a
+   higher `ordinal` and the unchanged subject `dedupeKey`, `close`s the
+   previous presentation with outcome `superseded` first, and applies an
+   answer to any presentation to the one judge of the subject.
+10. A host that offers `snooze:<id>` or `drop` offers them only for
+    subjects whose judge supports them, and neither is producible by an
+    agent-callable surface.
+11. A host routes every answer through its subject registry: an
+    unregistered prefix is refused `unknown_subject`, a kind without a
+    judge `no_judge`, and an adapter answer carries the option id even
+    when a label was shown.
 
 ## Rationale
 
@@ -500,3 +641,4 @@ named refusals).
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
+| 1.1.0 | 2026-12-11 | Amendment for [AIP-81](/docs/aip-81): re-presentation of an ask (`ordinal`, `close` by ordinal with outcome `superseded`), the subject registry, reserved option ids `snooze:<id>` and `drop` scoped to kinds that support them. Implemented in the reference. Draft parts, not yet implemented: the `run-input` and `session-input` kinds and option `labels`. Additive. |

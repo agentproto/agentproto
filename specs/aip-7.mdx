@@ -6,12 +6,12 @@ status: Stable
 type: Core
 created: 2026-04-26
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 2, 54]
+requires: [1, 2, 46, 54]
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.0.0
+version: 1.1.0
 updated: 2026-12-11
 ---
 
@@ -20,10 +20,10 @@ updated: 2026-12-11
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Core |
 | Domain | governance.sh |
-| Requires | [AIP-54](/docs/aip-54) |
+| Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54) |
 | Doctypes | `signature` (approval event), `audit-event` (append-only log line), `policy` (declarative rule), `approval-request` (pending human decision), `governance.workspace/v1` (manifest + view) |
 | Composes with | [AIP-3](/docs/aip-3) (skills), [AIP-6](/docs/aip-6) (companies), [AIP-9](/docs/aip-9) (operators), [AIP-10](/docs/aip-10) (knowledge), [AIP-13](/docs/aip-13) (work) |
 | Reference Impl | [`packages/governance/core`](https://github.com/agentproto/ts/tree/main/packages/governance/core) |
@@ -929,6 +929,116 @@ about who is told:
   (`approval_not_pending`); an existing decision and its signature are
   never altered by a cancel.
 
+## The 2026-12-11 follow-up amendment
+
+This amendment (version 1.1.0) makes two changes that a durable
+follow-up ledger ([AIP-81](/docs/aip-81)) needs, and that are useful
+without it: an approval can outlive the session that asked for it, and
+its expiry can be observed at the instant it happens. A host that does
+not implement it behaves exactly as before.
+
+### Agent identity
+
+In this amendment, the **agent identity** of a session is its
+[AIP-46](/docs/aip-46) operator label (§Operator label), trimmed and
+compared case-insensitively, and only when the session is a root
+session (it has no `parentSessionId`). AIP-46 guarantees that only the
+operator can set that label and that no session can set, change or
+clear it, which is what makes it usable for an authorization rule. A
+session's display `label` is never an agent identity, and a child
+session has none. AIP-81 uses the same definition.
+
+### Consumption by a later session of the same agent identity
+
+§Consume rule 1 says a session MAY consume only its own request. A
+request an agent session made is meant for the agent's *work*, and that
+work can resume in a later session after the first one was closed (for
+example for idleness). This amendment lets such a request opt in:
+
+- The request record gains OPTIONAL `consumableByAgent` (boolean,
+  default `false`) and, in `requestedBy`, OPTIONAL `agentId`: the
+  agent identity of the session that made the request. The host MUST
+  fill `agentId` from that session's agent identity at request time,
+  never from a caller-supplied value, and MUST reject `consumableByAgent:
+  true` with `no_agent_identity` when it cannot name an agent identity.
+  `agentId` is frozen at request time: a later change of the session's
+  operator label does not change who may consume.
+- When `consumableByAgent` is `true`, rule 1 of Consume, and the
+  requester condition of §Expiry and single consumption, become: the
+  caller is the requesting session, **or** a session whose agent
+  identity equals `requestedBy.agentId`, **or** the operator that
+  made the request. Any other caller is refused `not_requester`.
+- Nothing else changes: the status MUST be `approved`, the supplied
+  payload MUST hash to `payloadHash`, consumption happens once and
+  atomically, and a request without `consumableByAgent` is consumable
+  only by its requesting session.
+- The request record MUST keep who consumed it: `consumedBy` with the
+  consuming session id and whether it differs from
+  `requestedBy.sessionId`. A host that appends an audit event for a
+  consume puts the same two facts in it.
+
+The widening is bounded by identity, not by session: a different agent,
+or a session that merely knows the id, still cannot consume the request.
+
+### Expiry is observable at the expiry instant
+
+§Lifecycle lets a host expire a request lazily on the next read. A
+consumer that waits on the request (a follow-up, a session parked on
+`approval_wait`) would then learn of the expiry only when something
+happens to read it. This amendment closes that gap from both sides:
+
+- A host SHOULD, at `expiresAt` of a `pending` request, move it to
+  `expired`, emit an `approval:expired` event (session bus), and append
+  an `audit-event` with action `approval:expired`, subject
+  `{ kind: "approval", ref: <id> }`, no signature.
+- A host that expires eagerly MUST arm that timer again after a
+  restart; for a request whose `expiresAt` passed while the host was
+  down, it MUST emit the event exactly once after startup, and MAY
+  spread many such events over time rather than emit them in one
+  burst. It MUST NOT emit it for a request decided or cancelled before
+  `expiresAt`, and SHOULD `close` the announcing REACH message with
+  outcome `expired` at the same instant. A host that expires lazily
+  stays conforming, as in 1.0.0.
+- A consumer that needs the instant MUST NOT rely on lazy expiry. Unless
+  the host states that it emits `approval:expired` at the instant, the
+  consumer arms its own timer at `expiresAt` (AIP-81's ledger does).
+- Whether expiry is eager or lazy, `approval:expired` is emitted once,
+  when the status flips.
+
+### Cancel on a human's drop
+
+§Tools lets only the requester cancel a `pending` request. A human who
+is asked may also say "stop asking me" (the reserved `drop` answer of
+AIP-80's amendment). When that answer arrives through a declared
+channel of the request, the host cancels the request on the human's
+behalf: the request moves to `cancelled`, never to `denied`, and the
+host appends `approval:cancelled` with the answering channel and actor
+in `input`. No agent-callable surface can produce this cancel.
+
+### Audit actions from other AIPs
+
+The audit log accepts action strings this AIP does not list. An AIP
+that records human acts in the chain (for example [AIP-81](/docs/aip-81),
+for the snooze, drop and answers of its waits) names its own actions;
+they follow the rules of §Binding to `signature` and `audit-event`, and
+carry no signature unless they are decisions on an approval.
+
+### Backward compatibility of this amendment
+
+All additions are optional fields, new event or action names, and one
+new cancel path that only a human's answer opens. A
+request without `consumableByAgent` is consumed exactly as before, an
+older consumer treats `approval:expired` as an unknown event, and a
+verifier walking the chain meets only new action strings.
+
+The reference implementation (`agentproto/ts`) ships
+`consumableByAgent` in the approval engine. Its engine still expires
+lazily and emits `approval:expired` when the status flips; the
+follow-up ledger arms its own timer at `expiresAt`, as the consumer
+rule above requires. It records `consumedBy` on the request, and
+performs the cancel on a human's drop through an operator-side cancel
+path.
+
 ## Rationale
 
 *To be authored. Defend: hash-chained append-only over signed snapshots,
@@ -1080,3 +1190,4 @@ Threats:
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
+| 1.1.0 | 2026-12-11 | Follow-up amendment: agent identity (AIP-46 operator label of a root session); approvals consumable by a later session of the same agent identity; expiry observable at the instant (eager emission SHOULD, consumers never rely on lazy expiry); cancel on a human's `drop`; audit actions named by other AIPs. |

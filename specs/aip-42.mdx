@@ -229,6 +229,7 @@ YAML frontmatter, delimited by `---` lines. All fields are case-sensitive.
 | `publish` | object | `{ visibility: private }` | Registry publish config. |
 | `tags` | string[] | `[]` | Free-form discovery tags. |
 | `metadata` | object | `{}` | Free-form, namespaced under `<vendor>`. See [Vendor extensions](#vendor-extensions). |
+| `behaviors` | object | `{}` | Draft amendment. Per-agent behaviours defined by other AIPs, keyed by spec id. See [Behaviors](#behaviors-2026-12-11-amendment-draft). |
 
 ### Model
 
@@ -350,6 +351,49 @@ so a vendor key at the top level is a validation error, never an
 extension point. This AIP is the source of truth; vendor namespaces are
 advisory.
 
+### Behaviors (2026-12-11 amendment, draft)
+
+Some AIPs define how a host treats an agent, rather than what the agent
+is: for example [AIP-81](/docs/aip-81) (FOLLOW-UP) defines how an
+agent's commitments come due and how far the agent may tune that. Such
+a setting belongs with the agent's definition, and the schema is closed,
+so without a dedicated field each such AIP would have to amend this one
+and copy its block here. The `behaviors` field is that one dedicated
+field:
+
+```yaml
+behaviors:
+  follow-up/v1:            # the spec id of the AIP that owns the block
+    enabled: true
+    commitments: { default_due: P1D }
+```
+
+- `behaviors` is a map. Each key is the **spec id** of an AIP that
+  defines a per-agent behaviour (the `specId` of `names.json`, for
+  example `follow-up/v1`). Its value is that AIP's block, defined and
+  validated **only** by that AIP; this AIP never restates a block.
+- A host MUST refuse to load a manifest whose `behaviors` carries a key
+  it does not implement, instead of ignoring it: a dropped behaviour
+  silently changes how the agent is treated (for example, its
+  escalation route). A host MAY offer an operator override that loads
+  the agent with that behaviour disabled, and says so.
+- A block is written inline. Under `extends`, blocks merge key by key:
+  for objects, child leaves win; an array is replaced as a whole by the
+  child's, never concatenated. Referencing a shared block by `ref` or
+  `file` is left to a later revision, since an inline block and a ref
+  form would otherwise be indistinguishable in the schema.
+- A behaviour that must hold whatever the manifest says (a host-wide
+  floor) is host configuration, not a `behaviors` entry. The AIP that
+  owns the key says which of its values an agent, or its author, may
+  set.
+
+This amendment is additive: a manifest without `behaviors` is
+unchanged, and a validator that does not know it already rejects the
+field (the schema is closed). The schema in `resources/aip-42/draft`
+carries it. The reference implementation does not read `behaviors` yet;
+the amendment becomes part of the Stable text, with a version bump,
+when it does.
+
 ### Session configuration is not an AGENT field
 
 Which harness runs the agent, its posture, the saved preset, the auth
@@ -417,6 +461,7 @@ interface AgentDefinition {
 
   tags?:          string[]
   metadata?:      Record<string, unknown>
+  behaviors?:     Record<string, Record<string, unknown>>  // draft amendment, keyed by spec id
 }
 
 type ToolItem = ToolRef | { kind: "mcp"; server: string; allow?: string[]; deny?: string[] }

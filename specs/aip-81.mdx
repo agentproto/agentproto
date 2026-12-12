@@ -1,0 +1,951 @@
+---
+title: "AIP-81: FOLLOW-UP (follow-up/v1): dated commitments and waits on a human, their ledger, due handling, re-presentation, and closure"
+description: "Specifies the follow-up: a durable record of something owed at a date, either by an agent (a commitment) or to an agent by a human (a wait). Defines the ledger, the states, how a commitment comes due and wakes its owning agent by identity rather than by session, how a wait is presented again to the human until it is answered, the rule that an unanswered wait is never an approval, the per-agent block an agent can tune within bounds, and the sweep that reports what is stuck."
+aip: 81
+status: Draft
+type: Schema
+created: 2026-12-11
+author: Jeremy André <jeremy@agentik.net>
+requires: [1, 7, 46, 58, 76, 80]
+discussions-to: https://github.com/agentproto/agentproto/discussions
+ref-impl: https://github.com/agentproto/ts/tree/main/packages/runtime/src/followups
+layer: host
+---
+
+| Field | Value |
+|---|---|
+| AIP | 81 |
+| Title | FOLLOW-UP (follow-up/v1): dated commitments and waits on a human, their ledger, due handling, re-presentation, and closure |
+| Author | Jeremy André &lt;jeremy@agentik.net&gt; |
+| Status | Draft |
+| Type | Schema |
+| Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: approvals are one subject a wait can stand for, and the audit chain answers are appended to), [AIP-46](/docs/aip-46) (SESSION: the operator label that names an agent identity, and the sessions a due follow-up prompts), [AIP-58](/docs/aip-58) (RUN: `input-required` is one subject), [AIP-76](/docs/aip-76) (EVENT: lifecycle events and sweep findings), [AIP-80](/docs/aip-80) (REACH: how a wait reaches the human) |
+| Composes with | [AIP-9](/docs/aip-9) (OPERATOR: the reporting line of an escalation), [AIP-39](/docs/aip-39) (ACTION: where an authorization is checked), [AIP-20](/docs/aip-20) (WORK), [AIP-41](/docs/aip-41) (ROUTINE), [AIP-42](/docs/aip-42) (AGENT: the manifest that carries the agent block), [AIP-54](/docs/aip-54) (refs in `links`), [AIP-60](/docs/aip-60) (SENTINEL: external events that close a commitment), [AIP-65](/docs/aip-65) (DECISION), [AIP-68](/docs/aip-68) (CLERK), [delivery triage](/docs/aip-delivery-triage) (draft) |
+| Amends (see [Required amendments](#required-amendments)) | AIP-7, AIP-41, AIP-42, AIP-80 |
+| Created | 2026-12-11 |
+| Reference implementation | [`agentproto/ts` `packages/runtime/src/followups`](https://github.com/agentproto/ts/tree/main/packages/runtime/src/followups). See [Reference Implementation](#reference-implementation). |
+
+## Abstract
+
+Agents say "I will come back to this on Thursday" and "I am waiting for
+your go". Both sentences create an obligation with a date, and today
+neither is recorded anywhere a host can act on. The session that said
+it ends, is closed for idleness, or is compacted, and the obligation is
+gone. The human who was asked once is not asked again; the request
+expires and nothing happens.
+
+AIP-81 names the missing record: the **follow-up**. A follow-up is a
+durable entry, owned by an agent identity (not by a session), that says
+who owes what to whom, by when, and what closes it. There are two
+kinds:
+
+- a **commitment**: the agent owes an act of its own ("re-check the
+  deployment at 14:00", "write the report when the child finishes",
+  "write again in five days unless they reply");
+- a **wait**: the agent needs something from a human principal (a
+  decision, a validation, a piece of information), usually standing for
+  a subject another AIP already defines (an AIP-7 approval, a held
+  permission, a run's `input-required`).
+
+The host, not the agent's memory, holds the timer. When a commitment
+comes due the host wakes the owning agent, through a host-supplied
+resolver that finds or starts a session for that agent. A wait is shown
+to the human again, on a declared rhythm and within an attention
+budget, until the human answers, postpones, or drops it. **An
+unanswered wait is never an approval**: silence authorizes nothing, and
+the wait stays visible.
+
+## Motivation
+
+- **Promises live in prose.** "I will follow up in three days" is text
+  in a turn. No field carries the date; no process reads it. Whether
+  the follow-up happens depends on the same session still being alive
+  and still remembering. Hosts close idle sessions on purpose, so it
+  usually is not.
+- **Waiting is a state nobody owns.** An approval request, a held tool
+  permission, a workflow step in `input-required`, a task awaiting
+  approval and a question written in a report are five different
+  records. None of them lists what the human owes, and none is
+  presented a second time. AIP-80 guarantees that an ask is
+  *delivered*; nothing guarantees it is not *forgotten*. A request
+  that expires unseen and one the human chose to ignore look the same.
+- **Silence is easy to misread in code.** Durable-wait primitives
+  commonly return a timeout as a value (`null`, `ok: false`) and
+  execution continues. Code that treats that value as "no objection"
+  builds consent-by-silence by accident. The state must be impossible
+  to read as a yes.
+- **A stalled system looks like a quiet one.** When nothing records
+  what should happen next, nothing can report that it did not.
+
+## Scope
+
+- **In:** the follow-up record and its two kinds; the agent identity a
+  follow-up belongs to; the ledger; states and transitions; how a
+  follow-up is opened; due handling and the wake-by-identity rule; for waits, the projection of existing
+  subjects, re-presentation, the answers a human can give, the
+  attention budget, the digest, and absence; the silence rule; the
+  per-agent block and what an agent may change in it; the sweep; the
+  projection contract toward external records; the host surface;
+  conformance levels.
+- **Out:** how a message reaches the human and how an answer is
+  authenticated (AIP-80); who may decide an approval (AIP-7); whether
+  an action needs an approval at all (AIP-39); the lifetime of
+  schedules in general (a proposed AIP-41 amendment, listed below);
+  concrete cadence values, quiet hours and button labels (host
+  configuration); the prompt an agent runs when woken.
+
+## Design principles
+
+1. **The record outlives the session.** A follow-up belongs to an agent
+   identity. Sessions are disposable.
+2. **The host owns the clock.** No follow-up depends on an agent
+   remembering. Every open follow-up has a next event the host will
+   fire.
+3. **Silence is a state, never an answer.**
+4. **A wake has a reason.** A due notice names the follow-up it serves.
+5. **Every due wake should end in a transition.** A wake that changes
+   nothing is counted, and repeated ones are surfaced.
+6. **Deterministic by default.** Opening from a subject, timing,
+   re-presentation, digest rendering and the sweep need no model.
+7. **Attention is budgeted per human, not per request, and not per
+   agent.**
+8. **Extend, do not duplicate.** Approvals stay AIP-7, delivery stays
+   AIP-80, schedules stay AIP-41, observation stays AIP-68, work items
+   stay AIP-20.
+
+## Specification
+
+Numeric values in this section are **examples**. A host chooses its
+own and publishes them; none is normative.
+
+### Vocabulary
+
+| Term | Meaning |
+|---|---|
+| follow-up | A durable record of something owed at a date. |
+| commitment | A follow-up whose debtor is the owning agent. |
+| wait | A follow-up whose debtor is a human principal. |
+| agent identity | The durable name of an agent across its sessions (see [Agent identity](#agent-identity)). |
+| owner | The agent identity responsible for the follow-up. Not to be confused with AIP-80's standard principal id `owner`, which names a human. |
+| principal | The human a wait is addressed to (an AIP-80 principal id). |
+| subject | The record a wait stands for, named by a registered subject kind (see [Subjects](#subjects)): an approval, a held permission, a run input request, a session awaiting input, or a question held by the ledger itself. |
+| judge | The component that applies an answer to a subject (AIP-80 vocabulary). |
+| lineage | The chain of follow-ups that replace one another about the same thing. |
+
+### Agent identity
+
+A follow-up belongs to an **agent identity**, never to a session. The
+normative definition is in AIP-7's 2026-12-11 follow-up amendment
+(§Agent identity), repeated here for reading: the agent identity of a
+session is its AIP-46 **operator label** (§Operator label), trimmed and compared case-insensitively,
+**and only when the session is a root session** (it has no
+`parentSessionId`). The operator label is the right carrier because
+AIP-46 already guarantees what an identity needs here: only the
+operator can set it, no session can set, change or clear it, and it
+survives restarts and handoffs. A session's display `label` proves
+nothing and is never an identity. A child session has no agent identity
+of its own: its follow-ups, if any, are opened by its root.
+
+A session with no agent identity cannot open a follow-up as owner (the
+host refuses `followup_open`), and a wait projected from a request made
+by such a session has no owner (see [Opening a
+follow-up](#opening-a-follow-up)).
+
+An AIP-42 agent id names a *definition* and several live agents can
+share one; it is not used as the owner.
+
+### The follow-up record
+
+```ts
+interface FollowUp {
+  id: string                    // "fu_<opaque>"
+  kind: "commitment" | "wait"
+  owner?: string                // agent identity; never a session id.
+                                //   Absent only on a projected wait whose
+                                //   requester has no agent identity.
+  title: string                 // one line, human-readable
+  detail?: string               // what exactly is owed; plain text
+  state: "proposed" | "open" | "overdue" | "escalated" | "closed"
+  flags?: ("orphaned" | "late" | "frozen" | "undelivered")[]
+  lineage: string               // id of the first follow-up of the chain
+  supersedes?: string
+  openedAt: string
+  openedBy: "agent" | "host" | "clerk" | "operator"
+  origin?: { sessionId?: string; taskId?: string; runId?: string }
+  links?: { rel: string; ref: string }[]    // AIP-54 refs to external records
+  dedupeKey?: string            // idempotence and lineage key, per owner
+  history: HistoryEntry[]       // append-only: opened, redated, due-fired,
+                                //   presented, snoozed, review, closed...
+
+  // commitment only
+  due?: Due
+  closes?: Closure
+  redates?: number              // counted over the lineage
+  wakes?: { total: number; idle: number }
+
+  // wait only
+  principal?: string
+  subject?: { kind: string; ref: string }   // a registered subject kind
+  subjectExpiresAt?: string     // the subject's own expiry, copied at opening
+  unanswered?: { reason: "subject-expired"; at: string }
+                                // set when the subject lapsed unanswered;
+                                //   the wait stays open, with no outcome
+  ask?: { options: AskOption[]; recommended?: string; ifUnanswered: string }
+  presentations?: { count: number; lastAt?: string; nextAt?: string }
+  snoozes?: number
+  snoozedUntil?: string
+  rerequests?: number           // counted over the lineage
+
+  // closure
+  closedAt?: string
+  outcome?: Outcome
+  evidence?: Evidence[]
+}
+
+type Due =
+  | { at: string }                                   // absolute instant
+  | { on: EventRef; noLaterThan: string }            // event, with a deadline
+
+type EventRef =
+  | { event: "session-ended"; sessionId: string }   // the session exited (AIP-46)
+  | { event: "followup-closed"; id: string }
+  | { event: string; source?: string; filter?: Record<string, string> }
+      // an AIP-37 lifecycle event, or an external event delivered by an
+      // AIP-60 sentinel or an AIP-76 subscription (for example "a reply
+      // arrived on this thread")
+
+type Closure =
+  | { by: "owner" }                                  // the owner closes it, with evidence
+  | { by: "event"; on: EventRef; outcome: "kept" | "released" }
+      // the host closes it when the event is observed
+      // (for example: released when the counterparty replied first)
+
+interface AskOption { id: string; label: string; consequence?: string; authorizes?: boolean }
+interface Evidence { kind: string; ref: string; verified?: boolean }
+interface HistoryEntry { at: string; event: string; by: "agent" | "host" | "operator"; note?: string }
+```
+
+`undelivered` means the last notice for this follow-up could not be
+delivered; the host retries it.
+
+Rules:
+
+- `owner` MUST be an agent identity the host's resolver can start (see
+  [Due handling](#due-handling)). A follow-up whose owner cannot be
+  started carries the `orphaned` flag.
+- A commitment MUST carry `due` and `closes`. A `Due` of the `on` form
+  MUST carry `noLaterThan`: an event that never comes still produces a
+  due. A wait carries no `due`: its clock is `presentations.nextAt`
+  and its subject's own expiry.
+- A relative date ("in three days") is resolved to an absolute instant
+  by the host at opening, from the host clock. An agent never supplies
+  "now".
+- `ask.ifUnanswered` is REQUIRED on a wait whose subject is a
+  `question`. It states what stays true while nobody answers. It MUST
+  NOT describe an act (see [The silence rule](#the-silence-rule)).
+- A wait whose subject is an `approval` or a `permission` takes its
+  options from that subject and never holds a copy of its decision.
+- **Authorizing option.** An option *authorizes* when choosing it lets
+  the owner act. For an `approval`, only the approval's approve option
+  authorizes; for a `permission`, only its allow options. For a
+  `question`, the agent marks options with `authorizes: true` when it
+  opens the wait; an option without it authorizes nothing. `run-input`
+  and `session-input` answers supply input and authorize nothing by
+  themselves.
+- `Evidence.ref` is an AIP-54 ref, so that the same link can be an
+  entry of an AIP-20 item's `artifacts`. When a commitment links an
+  AIP-20 item, the item's artifacts are acceptable evidence.
+
+### Subjects
+
+A wait's `subject.kind` is a kind registered in the AIP-80 subject
+registry (see the AIP-80 amendment), which names, for each kind, its
+`dedupeKey` prefix, its judge, and whether it accepts the reserved
+answers `snooze:<id>` and `drop`. The kinds this AIP uses:
+
+| Kind | Judge | Projected by the host |
+|---|---|---|
+| `approval` | the AIP-7 approval engine | MUST |
+| `permission` | the host's permission registry | SHOULD |
+| `run-input` | the AIP-58 run engine | SHOULD |
+| `session-input` | the AIP-46 session itself: the human's next input to a session whose harness raised an `agent-prompt` | MAY |
+| `question` | the follow-up ledger itself (below) | opened by the agent |
+
+For `question`, the ledger validates the option id against
+`ask.options`, records the answer with the answering channel and
+actor, and appends it to the AIP-7 audit chain (see [Audit](#audit)).
+A host MAY register further kinds; a wait whose kind has no judge on
+the host is refused at opening.
+
+### States and outcomes
+
+```
+proposed ──confirm──► open ───────────────► closed(outcome)
+    │                  │  ▲
+    └─reject──► closed │  └─ redated (commitment) / snoozed (wait)
+                       ▼  ▲ redated
+                    overdue ──────────────► closed(outcome)
+                       │   (commitments only)
+                       ▼
+                    escalated ────────────► closed(outcome)
+```
+
+| Outcome | Kind | Meaning |
+|---|---|---|
+| `kept` | commitment | Done, with evidence. |
+| `released` | commitment | No longer needed; reason required. |
+| `broken` | commitment | Not done and not going to be; reason required. |
+| `answered` | wait | The principal chose an option or supplied the input. |
+| `declined` | wait | The principal refused. |
+| `dropped` | wait | The principal explicitly said "not doing this". |
+| `withdrawn` | wait | The owner no longer needs the answer; reason required. |
+| `superseded` | both | Replaced by another follow-up of the same lineage. |
+| `rejected` | both | A proposal the owner rejected, with a reason. |
+
+There is no outcome for silence.
+
+Transition rules:
+
+- **Evidence.** Closing a commitment `kept` REQUIRES at least one
+  evidence entry. A host MUST verify the evidence kinds it declares it
+  understands (for example: a file exists at that path and changed
+  after the opening; a commit exists; a message id has a delivered
+  receipt; a run ended `succeeded`) and set `verified`. Metrics MUST
+  report `kept` and `kept, verified` separately. A host SHOULD have a
+  sample of unverified `kept` closures re-read out of band (AIP-68).
+- **Bounded postponement, over the lineage.** A commitment MAY be
+  re-dated at most `max_redates` times (example: 2). A new commitment by
+  the same owner with the same `dedupeKey` as one closed `released` or
+  `superseded` within a host-defined window (example: 24 hours) joins
+  that lineage and inherits its count. `dedupeKey` is the only
+  normative lineage key; a host MAY additionally *propose* (never
+  impose) a lineage on a title match. Past the bound the owner
+  must close `kept` or `broken`, or the commitment escalates.
+- **`overdue` and `escalated` apply to commitments only.** `overdue`
+  is entered when `due` passes and the commitment is still open after
+  the due wake's turn has ended. An overdue commitment is woken again
+  after a host-defined delay (example: 4 hours, counted in active
+  hours), and again after each idle wake; a redate within the bound
+  moves it back to `open`. `escalated` is entered from `overdue` after
+  `max_idle_wakes` consecutive idle wakes, per the agent's escalation
+  route; an escalated commitment is not woken again until the owner or
+  an operator acts on it. A wait is never escalated: an
+  exhausted wait goes to the review (below).
+- Only the principal's own answer, carried by an AIP-80 answer or a
+  declared decision channel of the subject's judge, produces
+  `answered`, `declined` or `dropped`. No tool an agent can call
+  produces them.
+
+### Audit
+
+The human's acts on a wait that are not decisions on its subject are
+still human acts that change what the system does next. The host
+appends each to the AIP-7 hash-chained audit log as an `audit-event`
+with no signature (none is a decision on an approval):
+
+| Action | Subject | `input` carries |
+|---|---|---|
+| `followup:snoozed` | `{ kind: "followup", ref: <id> }` | the delay option, the resulting `snoozedUntil`, the answering channel and actor |
+| `followup:dropped` | `{ kind: "followup", ref: <id> }` | the answering channel and actor, and the subject's own ref |
+| `followup:answered` | `{ kind: "followup", ref: <id> }` | for a `question` subject: the question id, the chosen option id, the answering channel and actor |
+
+A drop whose subject is an approval also cancels that approval, which
+appends AIP-7's own `approval:cancelled` (never a deny). An agent MUST
+NOT be able to append these events.
+
+### Opening a follow-up
+
+**1. By the owning agent**, through `followup_open`: a commitment, or a
+wait with a `question` subject.
+
+**2. By the host, from a subject.** When a subject that waits on a
+human is created, the host opens a wait for it with no cooperation from
+the agent:
+
+| Subject created | Wait opened |
+|---|---|
+| AIP-7 approval request, `pending` | `subject: {kind: "approval", ref}` |
+| Tool permission held for a human | `subject: {kind: "permission", ref}` |
+| AIP-58 run step `input-required` | `subject: {kind: "run-input", ref}` |
+| Session awaiting its human's input (`agent-prompt`) | `subject: {kind: "session-input", ref}` |
+
+The wait is closed by the host when the subject resolves:
+
+| Subject state | Wait outcome |
+|---|---|
+| approval `approved` (or already `consumed`); permission allowed; input supplied | `answered` |
+| approval `denied`; permission refused | `declined` |
+| approval `cancelled` by a human's `drop` on the wait | `dropped` |
+| approval `cancelled` with `supersedeBy` | `superseded` (the new request's wait joins the lineage) |
+| approval `cancelled` by its requester otherwise | `withdrawn` |
+| approval `expired` | none: the wait stays open (see Expiry of the subject) |
+
+A conforming
+host MUST project approvals and SHOULD project permissions and run
+inputs; projecting session inputs is OPTIONAL. A
+requester that asked for its approval not to be announced changes how
+the wait is *presented* (digest only), never whether it is *recorded*.
+The owner of a projected wait is the agent identity of the requesting
+session; when the requester has no agent identity (an operator, an
+app, a child session), the wait has no owner and only the
+principal-side rules apply.
+
+**3. By proposal.** An out-of-band observer (see [The watch
+lens](#the-watch-lens-optional)) MAY file a follow-up in state
+`proposed`. A proposal has no timer and wakes nobody. The owner sees it
+in `followup_list` and in the next due notice the host sends it for
+any other reason, and confirms or rejects it. Proposals unresolved
+after a host-defined age are counted by the sweep. Nothing opens a
+proposal automatically.
+
+Idempotence: `followup_open` takes a `dedupeKey`; opening twice with
+the same owner and key returns the existing *open* record. A host MUST
+bound open follow-ups per owner.
+
+### Due handling
+
+When a commitment comes due the host:
+
+1. **Resolves the owner to a session through a host-supplied
+   resolver** (`ensureAgentSession(agentId)`): a live session of that
+   agent, or a fresh one started under the agent's real configuration
+   (tools, posture, sandbox, working directory). This AIP does not
+   define how an agent is started; it requires that the resolver
+   exists, that it does not depend on a previous session being
+   resumable, and that a session deliberately closed (idle reap,
+   operator stop) is no obstacle. The follow-up, not the session,
+   carries continuity.
+2. **Delivers a due notice**: the record, its history, and any pending
+   proposals for that owner. The notice is generated by the host from
+   records. It is delivered in-band, in the prompt; it MUST NOT depend
+   on the agent reading a file outside its own sandbox. A host that
+   triages deliveries to sessions (for example per the [delivery
+   triage](/docs/aip-delivery-triage) draft) MUST treat a due notice as
+   always-wake: no triage rule may downgrade or drop it.
+3. **Observes the turn.** If the turn ends with the commitment's state
+   and `due` unchanged, the commitment becomes `overdue` and the host
+   increments `wakes.idle`. (This is narrower than a `silent` turn: a
+   turn can produce text and still leave the commitment untouched.)
+4. Re-wakes and escalates an overdue commitment as stated in
+   [States and outcomes](#states-and-outcomes): after `max_idle_wakes`
+   consecutive idle wakes (example: 2), the commitment is `escalated`.
+
+**Coalescing and storms.** All commitments due for one owner within a
+window are delivered in one notice. A due wake that lands on a busy
+session is queued, deduplicated by follow-up id and due instant. After
+host downtime, missed dues are **not** fired individually: each owner
+with at least one missed due receives a single notice listing them,
+flagged `late` with the delay, and owners are started through a bounded
+queue with jitter (a host MUST cap concurrent resolver starts). The
+agent MUST re-check that a late commitment still makes sense before
+acting.
+
+**Event dues.** The host MUST register the event subscription before
+returning from `followup_open`, so an event that arrives right after is
+not lost. A commitment with `closes: {by: "event"}` is closed by the
+host when that event is observed, without waking the owner.
+
+**Escalation route.** `escalated` notifies the route declared in the
+agent block, in order. A `supervisor` step is a message to the agent's
+reporting line when it has one (AIP-9 operators only; skipped
+otherwise) and never a right to act in the owner's place. The
+`principal` step is a single digest line (`"<agent> has not acted on
+<title>"`), not a new wait: escalation never creates follow-ups.
+
+### Waits: reaching the human again
+
+**First presentation.** A wait is presented through AIP-80 as an `ask`
+whose `ask.ref` is the subject. For an approval this is the ask the
+approval engine already sends; this AIP does not send a second one.
+The first presentation is never subject to the attention budget, so
+the AIP-80 floor holds unchanged.
+
+**Re-presentation.** While a wait is open and unanswered, the host
+presents it again on a host-configured schedule, for example:
+
+```yaml
+represent:
+  steps: [PT4H, P1D, P3D]      # delays after the previous presentation
+  then: review                  # when steps are exhausted
+  count_only_active_hours: true
+```
+
+- A re-presentation `close`s the previous presentation (outcome
+  `superseded`) and sends a new AIP-80 `ask` for the same subject, so
+  exactly one live presentation exists per wait. The message keeps the
+  subject's `dedupeKey` semantics for answer routing; the ordinal that
+  lets it pass dedupe is carried as specified by the AIP-80 amendment
+  below.
+- It MUST state the wait's age and what it currently blocks, and
+  SHOULD NOT be a byte-identical repeat.
+- It is skipped when the wait is snoozed or frozen, and replaced by
+  the new state when the subject changed since the last presentation.
+- **The owner is not woken by a re-presentation.** The owner is woken
+  only when the wait closes, when its subject expires, or when the
+  subject changes.
+- When the steps are exhausted the wait joins the **review**: a
+  periodic digest section (example: weekly) listing every wait older
+  than the last step, one line each, with the wait's own options plus
+  `drop`. A wait stays in the review until it is closed. The host
+  never closes it.
+
+No published evidence establishes an optimal cadence. A host SHOULD
+measure and tune (see Conformance, metrics).
+
+**Answers.** Beyond the subject's own options, every wait accepts two
+answers that are not decisions on the subject:
+
+| Answer | Effect |
+|---|---|
+| `snooze:<id>` | One of a small set of host-configured discrete delays (example: tomorrow, in 3 days, in a week). `snoozedUntil` is set; at that instant the wait is presented at once. A host MUST bound snoozes per wait (example: 3), after which the wait joins the review. If the subject would expire before `snoozedUntil`, the host says so in the acknowledgement. |
+| `drop` | The wait closes `dropped`. If its subject is an approval, the host cancels the approval; it does not deny it. |
+
+Discrete options are used because an AIP-80 answer carries an option
+id, not parameters.
+
+**After an answer.** When a wait closes `answered` with an option that
+lets the owner proceed, the host opens a commitment for the owner,
+`"act on <title>"`, due within `act_within` (example: 24 hours), in the
+wait's lineage. A yes nobody acts on is the same failure as a question
+nobody answers.
+
+**Expiry of the subject.** The ledger MUST arm its own timer at the
+subject's expiry instant; it MUST NOT rely on the subject's engine
+noticing (an engine may expire lazily, on next read). When the subject
+expires the wait does not close: the host wakes the owner with
+"unanswered, subject expired", and the owner chooses one of: request a
+fresh subject (same lineage, `rerequests` incremented, bounded by
+`max_rerequests`, example: 2, after which the wait joins the review
+with no live subject), withdraw with a reason, or pursue a path that
+needs no human.
+
+The rest of this section (attention budget, digest, absence) is the
+**attention** conformance level (see [Conformance](#conformance)). A
+host that does not claim it presents each wait on its re-presentation
+schedule only.
+
+**Attention budget.** A host MUST bound re-presentations per principal
+per day (`max_representations_per_day`) and the open waits per
+principal that are individually re-presented (`max_live_waits`); the
+others are re-presented in the digest only. The bound never applies to
+a first presentation, so the AIP-80 floor holds for every ask. Ordering is by the subject's expiry, then the number of
+follow-ups blocked by this one, then age. An agent cannot set its own
+priority. Only host policy, never an agent, can let a class of subject
+break quiet hours.
+
+**Digest.** A host MUST be able to produce, for a principal, the list
+of open waits (title, owner, age, what it blocks, expiry) and the
+sweep's unseen findings. It is rendered from records, without a model,
+and sent as an AIP-80 `tell`. A host SHOULD send it once per day in
+active hours **when there is at least one open wait or one unseen
+sweep finding**, and MUST expose it on demand. A digest line links to
+the wait's own presentation; a digest is not itself an ask and carries
+no multi-subject answer.
+
+**Absence.** A principal (or an operator on their behalf) can declare
+`away until <instant>`. While away: re-presentations and digests stop;
+open waits carry the `frozen` flag; expiring subjects are not
+re-requested; standing reviews are deferred. At return the host sends
+one digest, owners whose subjects expired meanwhile are woken once
+(through the bounded queue above) and may re-request once, and the
+re-presentation schedule restarts at its first step. Absence
+authorizes nothing: it only stops the system from talking to an empty
+room and from giving up.
+
+### The silence rule
+
+1. No state of a follow-up, and no value returned by the host surface,
+   maps silence to an approval. `followup_get` on an unanswered wait
+   returns no `outcome`.
+2. A host MUST NOT execute, and MUST NOT let an agent execute, an
+   action whose authorization is a wait unless that wait is closed
+   `answered` with an authorizing option. The check is made where the
+   action runs (AIP-39, or a host's standing-authorization layer), not
+   in the agent's prompt.
+3. `ask.ifUnanswered` MUST describe a state of the world ("the message
+   stays in drafts"), not an act.
+4. No follow-up transition is triggered by the mere passage of time on
+   an unanswered wait, other than: a re-presentation, a move to the
+   review, a wake of the owner on subject expiry. None of these acts on
+   the world.
+5. A fallback that another AIP applies when a human does not answer in
+   time (for example the default of an [AIP-65](/docs/aip-65) human
+   rung that times out) MUST NOT count as the authorizing answer of a
+   wait. It may let a decision proceed; it never authorizes an action
+   a wait guards.
+
+### The agent block
+
+An agent declares how follow-ups apply to it in a block keyed by this
+AIP's spec id, `follow-up/v1`, under the `behaviors` map of its AIP-42
+manifest (see the AIP-42 amendment), or in host configuration for that
+agent identity. This section is the only definition of the block's
+content. The block is the unit of composition: a parent agent can
+carry it, and agents that `extend` it override leaves.
+
+```yaml
+behaviors:
+  follow-up/v1:
+    enabled: true
+    principal: owner                  # an AIP-80 principal id (a human);
+                                      #   `owner` is AIP-80's standard one
+    commitments:
+      default_due: P1D                # when the agent gives none
+      max_redates: 2
+      max_idle_wakes: 2
+    waits:
+      act_within: P1D
+      max_rerequests: 2
+    escalation: [supervisor, principal]
+    watch: false                      # the optional lens
+    tunable:                          # what the agent itself may change
+      commitments.default_due: { min: PT1H, max: P7D }
+```
+
+- An agent MAY change a value listed under `tunable`, within its
+  bounds, through `followup_tune(key, value, reason)`. The change is
+  stored per agent identity, recorded with the turn that made it, and
+  applies from the agent's next session. An operator can reset or pin
+  any value.
+- An agent MUST NOT be able to set `enabled: false`, shorten its
+  `escalation`, raise a bound, or tune a key that is not listed. It
+  may ask for any of these; that request is a wait on its principal.
+  This holds only if the agent cannot write the block itself: a host
+  MUST read the block from a source the agent cannot write (a manifest
+  outside the agent's write path, or host configuration), and
+  otherwise use host configuration and ignore the block.
+- Budgets and the re-presentation schedule are per principal and live
+  in host configuration, not in this block.
+- A `supervisor` step in `escalation` only applies to an agent that
+  has an AIP-9 reporting line; it is skipped otherwise.
+
+### The sweep
+
+A host runs a periodic, deterministic sweep that checks these
+invariants and records findings:
+
+| Invariant | Finding |
+|---|---|
+| Every open commitment has a `due`; every open wait has a `presentations.nextAt`, a `snoozedUntil`, a place in the review, or is `frozen`. | `stuck` |
+| Every open follow-up with an owner has an owner the resolver can start. | `orphaned` |
+| No commitment is `escalated` longer than a host-defined age without having appeared in a digest. | `stuck` |
+| An owner with an `overdue` commitment has had a turn since it came due. | `stuck` |
+| No proposal is older than a host-defined age. | `unresolved-proposals` |
+
+Findings are **edge-triggered**: a finding is emitted (AIP-76 event,
+and one line with a count) when it appears and when it clears, not on
+every pass. The line goes in the digest when the host claims the
+attention level; otherwise the host sends it on its own, as an AIP-80
+`tell` to the operator's principal. Either way it is sent even if no
+wait is open.
+
+**The sweep is watched from outside** (sweep conformance level). The
+host emits a periodic
+heartbeat to a receiver outside the host process (a webhook, a
+monitoring service, a second host); the *absence* of heartbeats is the
+alert, raised by the receiver through a path that shares nothing with
+the host's own delivery route. A host with no external receiver
+configured MUST report "unwatched" on its operator surface. In
+addition, at start a host MUST compare its last recorded sweep time
+with the clock and include the gap in the first digest.
+
+### Projections
+
+A host MAY project follow-ups into external systems of record (a CRM,
+a task tracker, a calendar). The contract:
+
+- one external record per follow-up, upserted idempotently by
+  `followup.id`, written by a host-held credential, never by the
+  agent's;
+- the ledger is the source of truth for state; closing the follow-up
+  closes or completes the external record;
+- a change made by a human on the external record (completed, dated)
+  is an *event* the host MAY map to an answer only if that surface is
+  a declared decision channel for the subject; otherwise it is shown
+  to the owner as information;
+- `links` on the follow-up name the external records it concerns (the
+  contact, the deal), so the projection lands where the human looks.
+
+### The watch lens (optional)
+
+A host MAY run a clerk lens, `followup-watch`, declared as a custom
+lens in the sense of AIP-68 (§3.1 lets a profile declare lens ids with
+inline steps). Its target is the follow-up ledger rather than a memory
+store, so until AIP-68 names targets other than its stores, it is a
+host-defined lens that follows AIP-68's rules:
+
+- **Input:** the final message of each turn of a watched agent and the
+  agent's open follow-ups.
+- **Rules first:** phrases that promise a later act or state a wait,
+  with no follow-up opened or updated in the same turn. A judge is
+  used only on rule hits, to discard quotations, hypotheticals and
+  promises already covered.
+- **Output:** a follow-up in state `proposed`, carrying the quoted
+  sentence. Proposals are deduplicated by (owner, hash of the quote),
+  and no proposal is filed from a turn that was itself a due notice.
+- **Limits:** the lens writes to the ledger and nowhere else. It never
+  prompts, wakes, opens or closes; this keeps it inside AIP-68's rule
+  that a clerk does not prompt the watched session. A judge failure
+  produces no proposal.
+
+Its precision is unmeasured. A host SHOULD evaluate it on a labelled
+sample before enabling it, record accept and reject counts per agent,
+and disable it where rejects dominate.
+
+### Host surface
+
+| Tool (agent-callable) | Does |
+|---|---|
+| `followup_open` | Open a commitment, or a wait with a `question` subject. |
+| `followup_list` | List the caller's follow-ups and proposals. |
+| `followup_get` | Read one, with history. |
+| `followup_confirm` / `followup_reject` | Resolve a proposal. |
+| `followup_close` | Close a commitment (`kept`, `released`, `broken`) or withdraw a wait. |
+| `followup_redate` | Push a commitment's due, with a reason, within the bound. |
+| `followup_tune` | Change a tunable value within bounds. |
+
+Not callable by an agent: answering, snoozing or dropping a wait;
+opening or changing a follow-up for another owner; declaring absence.
+An operator surface lists every follow-up, every principal's digest,
+and the sweep's findings.
+
+Lifecycle events are emitted as AIP-76 events: `followup:opened`,
+`followup:proposed`, `followup:due`, `followup:redated`,
+`followup:overdue`, `followup:escalated`, `followup:closed`,
+`followup:represented`, `followup:frozen`, and the sweep findings as
+`followup:finding` (with the finding and whether it appeared or
+cleared).
+
+### Conformance
+
+`follow-up/v1` has four levels. A host states which it claims; each
+level requires the ones before it, except that **sweep** requires only
+**core**.
+
+**Core** (commitments and the silence rule). A conforming host:
+
+1. Persists follow-ups before returning from `followup_open`, and
+   restores them and their timers after a restart, without a storm.
+2. Wakes the owner by identity at `due`. Test: open a commitment from a
+   session with an agent identity, close that session (idle reap or
+   operator stop), let the due pass on a simulated clock; a session of
+   the same identity receives the due notice, and a session of another
+   identity does not.
+3. Never returns an outcome for an unanswered wait, and exposes no
+   agent-callable path to `answered`, `declined`, `dropped`, `snooze`.
+4. Enforces the redate bound over the lineage, counts idle wakes, and
+   moves an idle commitment to `overdue` then `escalated`.
+5. Bounds open follow-ups per owner; coalesces dues per owner; after
+   downtime sends one `late` notice per owner and caps concurrent
+   resolver starts.
+6. Verifies the evidence kinds it declares it understands, and reports
+   `kept` and `kept, verified` apart.
+7. Refuses an agent's tune outside the `tunable` keys and bounds, and
+   reads the agent block only from a source the agent cannot write.
+8. Never lets a triage stage downgrade or drop a due notice.
+
+**Waits** (projection and re-presentation):
+
+9. Opens a wait for every pending AIP-7 approval, closes it when the
+    approval resolves (per the subject-state table), and fires at the
+    approval's expiry instant.
+10. Re-presents unanswered waits per its configured schedule, with one
+    live presentation per wait, and keeps exhausted waits in the
+    review.
+11. Appends snooze, drop and question answers to the audit chain.
+
+**Attention** (the human's attention):
+
+12. Bounds re-presentations and live waits per principal, sends the
+    digest, and honours `away`.
+
+**Sweep** (the system does not stall silently):
+
+13. Runs the sweep, sends a line for each unseen finding, and emits
+    an external heartbeat or reports "unwatched".
+
+A host SHOULD publish, per principal and per agent: open waits and
+their median age; share of waits closed by an answer, by drop, by
+withdrawal, and still open at 7 days; presentations per answered wait;
+commitments `kept`, `kept verified`, `released`, `broken`; idle wakes;
+proposals accepted and rejected.
+
+Tests SHOULD use a simulated clock.
+
+## Required amendments
+
+This AIP relies on changes to other AIPs. Each is made as a dated
+amendment of the AIP concerned, not by this document.
+
+| AIP | Amendment |
+|---|---|
+| AIP-7 | (a) An approval requested by a session with an agent identity MAY be consumed by a later session of the **same agent identity** (today: only by the requesting session). (b) Expiry observable at the instant: a host SHOULD emit `approval:expired` at `expiresAt`, and a consumer never relies on lazy expiry. |
+| AIP-41 | An absolute-date schedule (`kind: at`, one run) and an optional end for any schedule (`expires_at`, `max_runs`), so that a host can implement an `{at}` due, or a bounded follow-up rhythm, as an AIP-41 routine rather than a private timer. |
+| AIP-42 | A generic `behaviors` map in the manifest, keyed by spec id and validated by the AIP that owns the key, which carries this AIP's block. |
+| AIP-80 | (a) A **re-presentation** of an ask for the same subject (ordinal, answer routing, close of the previous presentation). (b) A subject registry, with the `run-input` and `session-input` kinds. (c) The reserved option ids `snooze:<id>` and `drop`, and option labels. |
+
+Two further changes are desirable but not required, and are listed as
+open questions: moving the wake-by-identity resolver into AIP-46, and
+letting AIP-68 lenses name targets other than its stores.
+
+## Rationale
+
+**Why one record for two kinds.** A commitment and a wait have the same
+shape (debtor, creditor, what, when, what closes it) and the same
+failure (nobody comes back). They need the same ledger, sweep and
+visibility. They differ in their clock and in who can close them,
+which are rules on transitions. A wait is the agent's side of an
+obligation: one cannot impose a promise on a human, but an agent can
+own "I need this, and I will keep it visible".
+
+**Why not extend AIP-7 approvals.** An approval pins one payload behind
+one decision and is consumed once. That contract should not grow
+re-presentation and free-form questions. The wait wraps it.
+
+**Why not a task or a work item.** An AIP-20 item is a unit of work
+with a holder, states, evidence and dependencies; its `waiting` state
+says that work is paused on something external. It has no due date, no
+wake, and no counterparty to present anything to. A follow-up is a
+date and a counterparty. Use an item for *what* is being done, and a
+follow-up for *when someone must come back to it*: an item that waits
+on a human gets a wait, an item promised for Thursday gets a
+commitment, and the follow-up links the item. Evidence uses AIP-54
+refs so the item's artifacts can close the commitment.
+
+**Why the silence rule needs a sentence about AIP-65.** An AIP-65
+human rung has a mandatory timeout, after which the decision falls to
+a default. That is right for a decision that must not block forever,
+and wrong as an authorization. Rule 5 keeps the two apart.
+
+**Why not a sentinel (AIP-60) or a one-shot routine (AIP-41).** Both
+are triggers. Neither has a counterparty, closure with evidence, a
+bound on postponement, or a place in a human's queue. They are what a
+`Due` is made of, not the follow-up.
+
+**Why wake by identity instead of keeping sessions alive.** Exempting a
+waiting session from idle closing turns every promise into a reason to
+hold memory, and still loses the promise on a crash. Hosts close idle
+sessions deliberately. A resolver plus the record in the prompt
+survives every way a session can end.
+
+**Why the agent keeps the act and the host keeps the clock.** A central
+agent that chases on behalf of others has no right to act in their
+place, shares their blind spots when it runs the same model, and
+becomes a single funnel. The owner of the result does the follow-up;
+the host makes it impossible to forget.
+
+**Why a budget per human.** Reminders that name the person who actually
+blocks, and skip what is already moving, are the ones that work in
+practice: the "Nudge" study at Microsoft (Maddila et al., 2022,
+arXiv:2011.12468) reports faster completion of overdue pull requests
+when the reminder targets the blocking party. It does not compare
+targeting with frequency, so this AIP fixes no cadence. A per-request
+rhythm cannot express targeting; a per-person budget and ordering can.
+
+**Prior art.** Commitments with a debtor, a creditor and the
+operations create, discharge, cancel and release are the social
+commitments of multi-agent systems (Singh); `kept`, `released` and
+`broken` follow them. WS-HumanTask (OASIS) gives human tasks deadlines
+and escalation that *reassigns* the task; a wait here is never
+reassigned, it stays visible to the same human. MCP's `input_required`
+results and A2A's `INPUT_REQUIRED` and `AUTH_REQUIRED` task states say
+that an input is awaited, within one exchange; neither says who comes
+back, when, or what happens if nobody answers. `run-input` and future
+subject kinds are where those states meet this ledger.
+
+**Why escalation creates no follow-up, and waits never escalate.** An
+escalated wait that opened a wait would recurse. A wait's only
+recourse is to stay visible.
+
+## Reference Implementation
+
+[`agentproto/ts`](https://github.com/agentproto/ts), package
+`@agentproto/runtime`, directory `packages/runtime/src/followups`:
+
+| Part | Where |
+|---|---|
+| Ledger, record, states, outcomes, lineage counts, durable timers | `types.ts`, `ledger.ts`, `store.ts`, `scheduler.ts` |
+| Projection of AIP-7 approvals into waits, timer at the approval's expiry | `approval-projection.ts` |
+| Wake by identity (`ensureAgentSession`), agent identity = operator label of a root session | `agent-host.ts`, `../agent-identity.ts` |
+| Re-presentation, snooze, review, active hours | `represent.ts` |
+| Agent tools | `tools.ts` |
+
+Known gaps between this draft and the reference, to be closed in one
+direction or the other before Stable:
+
+- Event dues: only `{event: "followup-closed"}` is accepted; other
+  events are refused at opening rather than accepted and never
+  observed.
+- Closure: only `{by: "owner"}`; `{by: "event"}` is not implemented.
+- Tools: only `followup_open`, `followup_list`, `followup_get`,
+  `followup_close` and `followup_redate` exist; `followup_confirm`,
+  `followup_reject` and `followup_tune` do not, so proposals and
+  tuning are not implemented.
+- Not implemented: `overdue` and `escalated`, idle-wake counting and
+  the escalation route; `permission`, `run-input` and `session-input`
+  projection; the attention level (budget, digest, absence); the
+  sweep and its heartbeat; the watch lens; the agent block in a
+  manifest (settings are host configuration); the audit actions; the
+  `followup:*` AIP-76 events.
+- Record shape: the reference keeps re-presentation state in one
+  `represent` object (ordinal, presentations, steps used, snoozes,
+  `snoozedUntil`, review) where this draft has `presentations`,
+  `snoozes` and `snoozedUntil` at the top level.
+- Audit grammar: this draft writes audit actions as `<entity>:<verb>`
+  (`followup:snoozed`), like AIP-7's reach amendment; the reference's
+  audit log uses `<entity>.<verb>`. This is AIP-7's open question on
+  deny and cancel spellings, and is settled there.
+
+## Backwards Compatibility
+
+Additive. Existing approvals gain a projected wait; nothing changes for
+their requesters unless they opt into agent-wide consumption (the AIP-7
+amendment).
+
+## Security Considerations
+
+- **No agent path to an answer.** The same rule as "agents never
+  decide" in AIP-7; it MUST be enforced at the surface, not by
+  omission.
+- **Follow-ups as a prompt channel.** Titles and details are written by
+  agents and shown to humans and to future sessions. A host MUST treat
+  them as untrusted text: length bounds, no markup execution, and the
+  due notice MUST frame them as data.
+- **Wake amplification.** Open follow-ups per owner are bounded, due
+  notices are coalesced, and due wakes count against the same cost
+  budgets as any other turn.
+- **Ask flooding.** The attention budget is a safety property: an agent
+  that could page the human without bound could bury a real request.
+  Budget and ordering are not agent-settable.
+- **Bound evasion.** Postponement and re-request bounds are counted
+  over the lineage so that close-and-reopen does not reset them.
+- **Absence.** Only the principal or an operator can declare it; an
+  agent that could would silence its own overseer.
+- **The lens** reads turn text and writes proposals that carry quotes,
+  not instructions.
+
+## Open questions
+
+1. Should a wait with a `question` subject become an AIP-7 doctype so
+   free-form answers are signed like approvals?
+2. Lots: presenting N waits with the same template as one decision
+   would cut prompts, but AIP-80 has no multi-subject ask and one tap
+   for N effects is a risk. Left out of v1.
+3. Is "idle wake" the right stuck signal, or should the host require a
+   positive "still working, evidence: …" transition?
+4. Should the AIP ship a recommended cadence profile once two
+   deployments have measured one?
+5. Should the wake-by-identity resolver move into AIP-46, since
+   AIP-41 (an `agent` target) and AIP-60 (today limited to a session
+   target) need the same operation?
+6. Should the attention level (budget, digest, absence) move to AIP-80,
+   since it applies to every ask a human receives and not only to
+   follow-ups?
+7. Spelling: the spec id is `follow-up/v1` (the canonical-name rule
+   lowercases the AIP name, FOLLOW-UP), while identifiers (tools,
+   events, audit actions) use `followup`. Keep both, or rename the
+   AIP FOLLOWUP?
+
+## See also
+
+- [AIP-7](/docs/aip-7), [AIP-20](/docs/aip-20), [AIP-41](/docs/aip-41), [AIP-42](/docs/aip-42), [AIP-46](/docs/aip-46), [AIP-60](/docs/aip-60), [AIP-65](/docs/aip-65), [AIP-68](/docs/aip-68), [AIP-80](/docs/aip-80)
