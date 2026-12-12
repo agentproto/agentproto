@@ -11,7 +11,7 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/41
 layer: primitives
 package: "@agentproto/routine"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/routine
-version: 1.1.0
+version: 1.0.0
 updated: 2026-12-11
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 41 |
 | Title | ROUTINE (routine/v1): recurring schedule + target |
 | Status | Stable |
-| Version | 1.1.0 |
+| Version | 1.0.0 |
 | Type | Schema |
 | Domain | routines.sh |
 | Requires | [AIP-7](/docs/aip-7), [AIP-54](/docs/aip-54), [AIP-37](/docs/aip-37), [AIP-39](/docs/aip-39) |
@@ -595,33 +595,50 @@ a ROUTINE that still carries it fails validation, and the fix is a rename of
 the key. The reference implementation keeps reading `adapter` until its next
 breaking release (AIP-70 §4).
 
-### The 2026-12-11 follow-up amendment (draft)
+### The 2026-12-11 dated-schedule amendment (draft)
 
-This amendment states what a schedule needs when its job is to wake an
-agent for a follow-up (see the proposed FOLLOW-UP AIP,
-agentproto/agentproto#237). It adds fields; a ROUTINE that carries none
-of them is unchanged. Values shown are examples, never defaults imposed
-by this AIP.
+Adds a one-time schedule and an optional end to any schedule, so that a
+routine can stand for something that happens once or for a while, and
+then stops by itself. Motivated by [AIP-81](/docs/aip-81) (a commitment
+due at a date), but nothing here is specific to it. Every field is
+optional; a ROUTINE that carries none of them is unchanged.
 
-| Matter | Rule |
-|---|---|
-| `purpose` | A routine that targets an agent MAY carry a `purpose`: `{ kind: "followup", ref: <follow-up id> }` for a schedule that exists for one follow-up, or `{ kind: "standing", reason: <string>, reviewBy: <date> }` for a standing schedule that must be reviewed. A host MAY require a purpose for every agent-created schedule. |
-| Owner | The owner of such a schedule is an agent identity or an operator, **never a session**. A schedule that targets or belongs to a session is lost when the session closes; this one outlives it and wakes the agent by identity. |
-| Expiry | A schedule created by an agent MUST carry an expiry (`expires_at`, or a maximum number of fires); a host MUST refuse one without. An operator-created schedule MAY be permanent. |
-| Retirement | When the follow-up named by `purpose` closes, the host MUST retire the schedule (disable it and keep its history). A closed follow-up that still has a live schedule is a finding for the sweep. |
-| Run outcome and pause | A run already ends in an outcome (productive, empty, errored, timeout) and a host MAY pause a routine after consecutive unproductive runs. This amendment reuses them instead of adding a second counter, and makes both settable per schedule: `pause_after` (a count; absent means the host default) and the set of outcomes that count as unproductive. |
-| Review of standing schedules | A schedule with a `standing` purpose MUST be presented to its principal at or before `reviewBy` (through the host's REACH route, as an ask), and a permanent schedule created by an agent is reviewed in the same way. |
-| Silence | When a review gets no answer, the schedule's **activity kind** decides: an *activity* schedule (it does something) is paused; a *monitoring* schedule (it only watches) keeps running and is listed by the follow-up sweep. A schedule declares `activity: "activity" \| "monitoring"`. Pause on silence is a configurable host default, not a rule of this AIP: a host MAY choose to keep activity schedules running, and then MUST list them in the sweep. |
+```yaml
+# kind: at — fires once, at one instant
+schedule:
+  kind: at
+  at: "2026-12-18T14:00:00+01:00"   # RFC 3339, with an offset
+  catchup: one                      # skip | one, default skip
 
-Pausing is a state of the routine (`enabled: false` with a recorded
-reason), not a deletion, so that a principal who answers late can resume
-it.
+# on any routine, any kind
+expires_at: "2027-03-31T00:00:00Z"  # no fire after this instant
+max_runs: 10                        # no fire after this many fires
+purpose: { ref: "<AIP-54 ref>" }    # the record this routine exists for
+```
 
-Backward compatibility: every field above is optional. A ROUTINE without
-`purpose` is unchanged, and an owner that is a workspace or an app id
-stays valid. A host that does not implement this amendment MUST reject a
-routine that uses these fields rather than silently ignore them: ignoring
-`expires_at` would turn a bounded schedule into a permanent one.
+- **`kind: at`** fires once, at `at`. A fire missed while the host was
+  down follows `catchup` (`all` is meaningless for one instant and is
+  not accepted). After its fire, or once its instant has passed under
+  `catchup: skip`, the routine is complete.
+- **`expires_at`** and **`max_runs`** end any routine: no fire happens
+  after `expires_at`, nor after `max_runs` fires (fires that ended in
+  failure count). When both are present, the first reached wins.
+- A routine that is complete or ended is **disabled, not deleted**
+  (`enabled: false` with a recorded reason, history kept), so that it
+  can be inspected and, by its owner, re-enabled with new bounds.
+- **`purpose`** is an AIP-54 ref to the record the routine exists for.
+  This AIP gives the ref no meaning; a host MAY retire the routine when
+  that record closes, and MAY require a `purpose`, an `expires_at` or a
+  `max_runs` on routines that it lets agents create. Requiring them for
+  routines authored in files would break valid routines, so this AIP
+  does not.
+- Backward compatibility: the ROUTINE schema is closed, so a validator
+  that does not know this amendment already rejects these fields and
+  the `at` kind rather than ignoring them. Ignoring `expires_at` would
+  turn a bounded routine into a permanent one.
+- The schema in `resources/aip-41/draft` carries these fields. The
+  reference implementation does not implement them yet; this amendment
+  becomes part of the Stable text, with a version bump, when it does.
 
 ## Security considerations
 
@@ -678,4 +695,3 @@ The reference implementation is [`@agentproto/routine`](https://github.com/agent
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
-| 1.1.0 | 2026-12-11 |  |
