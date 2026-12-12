@@ -1,12 +1,12 @@
 ---
 title: "AIP-82: MANDATE (mandate/v1): per-action authorization levels and human-approved standing grants, enforced where the action runs"
-description: "Specifies two authorization levels an agent can hold for a declared action (ask, standing) and the mandate: a new record that comes into force only through an AIP-7 approval of its exact text, with scope by content fingerprint, caps, mandatory expiry, reporting and revocation. A host enforces a mandate through AIP-38 grants and limits at the AIP-71 admission point, records each use in a ledger, fails closed, and falls back to ask when a mandate is missing or exhausted. Defines fingerprints, a decision receipt for tool servers, and the amendments it needs in AIP-7, AIP-38, AIP-39, AIP-42 and AIP-63."
+description: "Specifies two authorization levels an agent can hold for a declared action (ask, standing) and the mandate: a new record that comes into force only through an AIP-7 approval of its exact text, with scope by content fingerprint, caps, mandatory expiry, reporting and revocation. A host enforces a mandate through AIP-38 grants and limits at the AIP-71 admission point, records each use in a ledger, fails closed, and falls back to ask when a mandate is missing or exhausted. Defines fingerprints with test vectors, a decision receipt for tool servers, and the amendments it needs in AIP-7, AIP-37, AIP-38, AIP-39, AIP-42 and AIP-63."
 aip: 82
 status: Draft
 type: Schema
 created: 2026-12-11
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 7, 19, 38, 39, 42, 71, 76, 80]
+requires: [1, 7, 19, 38, 39, 42, 60, 71, 80]
 discussions-to: https://github.com/agentproto/agentproto/discussions
 layer: host
 ---
@@ -18,9 +18,9 @@ layer: host
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Draft |
 | Type | Schema |
-| Requires | [AIP-1](/docs/aip-1), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval that issues a mandate, canonical JSON, the audit chain), [AIP-19](/docs/aip-19) (SECRETS: credentials held outside the agent), [AIP-38](/docs/aip-38) (POLICY: the grants and limits that enforce a mandate), [AIP-39](/docs/aip-39) (ACTION: the declared actions a mandate names), [AIP-42](/docs/aip-42) (AGENT), [AIP-71](/docs/aip-71) (HOOKS: the admission point), [AIP-76](/docs/aip-76) (EVENT: tripwires), [AIP-80](/docs/aip-80) (REACH: reports of use) |
-| Amends (see [Required amendments](#required-amendments)) | AIP-7, AIP-38, AIP-39, AIP-42, AIP-63 |
-| Composes with | AIP-81 (FOLLOW-UP, draft: when implemented, a proposal and a suspension are waits), [AIP-49](/docs/aip-49) (WALLET: the spending authority), [AIP-63](/docs/aip-63) (BROWSER) |
+| Requires | [AIP-1](/docs/aip-1), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval that issues a mandate, canonical JSON, the audit chain), [AIP-19](/docs/aip-19) (SECRETS: credentials held outside the agent), [AIP-38](/docs/aip-38) (POLICY: the grants and limits that enforce a mandate), [AIP-39](/docs/aip-39) (ACTION: the declared actions a mandate names), [AIP-42](/docs/aip-42) (AGENT), [AIP-60](/docs/aip-60) (SENTINEL: the inbound events tripwires watch), [AIP-71](/docs/aip-71) (HOOKS: the admission point), [AIP-80](/docs/aip-80) (REACH: reports of use) |
+| Amends (see [Required amendments](#required-amendments)) | AIP-7, AIP-37, AIP-38, AIP-39, AIP-42, AIP-63 |
+| Composes with | AIP-81 (FOLLOW-UP, draft: when implemented, a proposal and a suspension are waits), [AIP-49](/docs/aip-49) (WALLET: when implemented, the spending authority), [AIP-63](/docs/aip-63) (BROWSER: when the actuator is a browser), [AIP-76](/docs/aip-76) (EVENT: a host MAY project mandate lifecycle events outward) |
 | Created | 2026-12-11 |
 | Reference implementation | None yet. See [Reference Implementation](#reference-implementation). |
 
@@ -107,6 +107,10 @@ Rules:
   and a host MUST refuse a mandate that does. A host MAY refuse such
   calls outright when the tool is effectful; it SHOULD first run that
   refusal in observe-only mode and publish what would have been refused.
+- **Actions with no scope attributes.** A mandate MUST NOT name an
+  action whose declaration lists no scope attributes. A host MUST
+  refuse such a mandate at issuance. Without attributes, the only
+  possible scope is "every call", which is a blanket grant.
 - **Relation to the AIP-39 approval class**, which is a floor:
 
   | AIP-39 `approval` | Without mandate | Mandate possible |
@@ -133,20 +137,19 @@ Rules:
 Examples are YAML for readability. The canonical form of a mandate is
 JSON, canonicalised as in
 [AIP-7 Payload pinning and canonicalisation](/docs/aip-7#payload-pinning-and-canonicalisation).
-That canonical JSON is the payload the issuing approval pins.
 
 ```yaml
 schema: mandate/v1
-id: mnd_...
+id: mnd_...                          # added by the host at issuance
 agent: <AIP-42 agent id>             # exactly one; never a session
-principal: <AIP-80 principal>        # the human who granted it
+principal: <AIP-80 principal>        # set or verified by the host
 purpose: "Second message to the people who did not reply"
 actions:
   - action: "messaging:send"         # a declared AIP-39 action
     scope:                           # attributes the call must match
-      template: sha256:...           # template fingerprint
-      audience: sha256:...           # recipient list fingerprint
-      channel: email
+      template: sha256:...           # fingerprint attribute
+      audience: sha256:...           # fingerprint attribute
+      channel: email                 # literal attribute
 caps:
   - { kind: count, value: 10, window: P7D }   # sliding window
   - { kind: count, value: 40 }                # lifetime
@@ -156,61 +159,87 @@ report: each                         # each | digest
 not_before: 2026-12-12T08:00:00Z
 expires_at: 2026-12-26T18:00:00Z     # REQUIRED
 stop_when:                           # host-evaluated tripwires
-  - { event: "messaging:complaint", source: <declared source>, count: 1 }
-issued_by: apr_...                   # the AIP-7 approval that issued it
+  - { event: "messaging.complaint", source: "//host.example/sentinel/mail-provider", count: 1 }
+issued_by: apr_...                   # added by the host at issuance
 ```
 
 - **A record of its own.** `mandate/v1` is the document a human
   approves and the host keeps. It carries what an AIP-38 grant does not:
   the principal, the issuing approval, the purpose, the fingerprints of
   what the human saw, the reporting rule and the tripwires.
-- **Issuance.** A mandate comes into force only when an AIP-7 approval
-  whose pinned payload is the canonical JSON of this document (without
-  `id` and `issued_by`, which the host adds) is approved. The host
-  writes the mandate at the decision. No tool an agent can call creates,
-  edits or extends one. An agent MAY *propose* a mandate: the proposal
-  is the approval request. When the host implements AIP-81, the
-  proposal is also a wait. An unanswered proposal grants nothing.
-- **A stronger approval than an ordinary one.** A mandate proposal
-  MUST be decided one at a time (never as part of a batch), on a
-  channel the host has marked able to show the whole preview, and the
-  host MUST record proof that every fingerprinted content was shown
-  before the decision was accepted. Where it cannot, it refuses the
-  decision and says why. AIP-7 states that `preview` is not covered by
-  `payloadHash`. The host therefore renders the preview itself from the
-  pinned payload and the contents behind its fingerprints, and never
-  from a requester-supplied `preview`. The AIP-7 changes this needs are
-  listed in [Required amendments](#required-amendments).
+- **Attribute types.** Each scope attribute's type comes from the
+  action's declaration of that attribute: a **fingerprint** attribute
+  holds `sha256:<hex>` and matches the fingerprint the host recomputes
+  from the call; a **literal** attribute holds a plain value and matches
+  it exactly (in the example, `channel: email` is a literal). A value
+  whose form does not fit the declared type makes the mandate invalid.
+- **Pinned payload.** The payload the issuing approval pins is the
+  proposed mandate without `id` and `issued_by`. Its `payloadHash` is
+  computed over that object, as AIP-7 defines. The host adds `id` and
+  `issued_by` at issuance; neither is part of what the human approved,
+  and the stored mandate keeps the `payloadHash` it was issued from.
+- **Issuance.** A mandate comes into force only when its issuing
+  approval is approved. The host MUST consume the approval and write
+  the mandate in one atomic step. A consumed approval cannot issue a
+  second mandate; a second attempt is refused. No tool an agent can
+  call creates, edits or extends a mandate. An agent MAY *propose* one:
+  the proposal is the approval request. When the host implements
+  AIP-81 (FOLLOW-UP, draft), the proposal is also a wait. An unanswered
+  proposal grants nothing.
+- **Who is asked.** The host sets `principal`, or verifies it against
+  the principals its configuration allows to grant mandates to this
+  agent. The agent cannot choose who is asked; a proposal naming any
+  other principal is refused.
+- **A stronger approval than an ordinary one.** The issuing approval
+  request is marked as a mandate issuance (`purpose: "mandate"`, a
+  field the AIP-7 amendment adds). For such a request:
+  - one decision applies to one `approvalId`; a decision recorded
+    against another `approvalId` never counts for it;
+  - the decision is accepted only from a channel that declares the
+    `preview:full` capability (added by the AIP-7 amendment), meaning
+    it can display the whole host-rendered preview;
+  - the host MUST record proof that every fingerprinted content was
+    displayed on that channel before the decision. Where it cannot, it
+    refuses the decision and says why.
+
+  AIP-7 states that `preview` is not covered by `payloadHash`. The host
+  therefore renders the preview itself from the pinned payload and the
+  contents behind its fingerprints, and never from a requester-supplied
+  `preview`.
 - **What the human sees.** The preview is rendered from the document,
   without a model: the agent, the purpose, each action in plain words,
   the scope with the *contents* behind every fingerprint (the template
   text, the recipient list), every cap, the dates, how uses are
   reported, and how to revoke.
 - **Scope attributes are computed by the host.** Each action declares
-  in its AIP-39 metadata the scope attributes a call carries, which are
-  required, and how each is extracted from the call as it is about to
-  be executed (not from what the agent says about it). A mandate MUST
-  constrain every attribute the action marks required; the host refuses
-  one that omits any.
+  in its AIP-39 metadata the scope attributes a call carries, their
+  type, which are required, and how each is extracted from the call as
+  it is about to be executed (not from what the agent says about it). A
+  mandate MUST constrain every attribute the action marks required; the
+  host refuses one that omits any.
 - **Scope by content.** Attributes that stand for content the human
   validated (a message template, a recipient list, a document) are
   fingerprints of that content (see [Fingerprints](#fingerprints)),
   recomputed by the host from what is about to leave. Template variables
-  MUST be bounded (length, character class, no markup, no links unless
-  the schema lists them), and the preview shows a worst-case rendering.
+  are bounded by the variable schema, and the preview shows a
+  worst-case rendering.
 - **Caps.** A `count` cap with `window` counts uses over a sliding
   window measured back from the decision time, as AIP-38 rolling
   windows do; `window` is an ISO-8601 duration. A cap with no `window`
   is a lifetime cap. `per_attribute` makes the cap apply separately to
   each value of that scope attribute (each recipient). An `amount` cap
   sums the amount attribute in the stated currency.
-- **Spending.** When an action spends from an AIP-49 wallet, the
-  wallet's envelope is the spending authority. A mandate `amount` cap
-  can only be stricter: the call must pass both the envelope and the
-  cap, and the mandate never raises or bypasses the envelope.
-- **Expiry is mandatory** and SHOULD be the shortest that lets the work
-  finish. A host MUST refuse a mandate without `expires_at` and SHOULD
-  cap the maximum duration by configuration.
+- **Spending.** When the host implements AIP-49 and an action spends
+  from an AIP-49 wallet, the wallet's envelope is the spending
+  authority. A mandate `amount` cap can only be stricter: the call must
+  pass both the envelope and the cap, and the mandate never raises or
+  bypasses the envelope.
+- **Expiry is mandatory.** A host MUST refuse a mandate without
+  `expires_at`. A host MUST also refuse a mandate whose duration (from
+  `not_before`, or from issuance when absent, to `expires_at`) exceeds a
+  configurable maximum. That maximum MUST have a non-zero default; this
+  AIP suggests `P30D`. A proposal SHOULD ask for the shortest duration
+  that lets the work finish.
 - **Reporting.** `report: each` sends the principal an AIP-80 `tell`
   after every use, with a revoke control. `report: digest` lists uses in
   a periodic summary (the AIP-81 digest when the host implements
@@ -220,32 +249,95 @@ issued_by: apr_...                   # the AIP-7 approval that issued it
   act under the same mandate and the same ledger, or under none.
 - **Revocation.** The principal can revoke at any time through any
   declared decision channel; it takes effect before the next call is
-  decided. An agent can surrender its own mandate.
-- **Tripwires.** `stop_when` conditions are AIP-76 events from a
-  source the host has declared for that action (a provider webhook, a
-  sentinel). When one is met the host suspends the mandate and tells
-  the principal. When the host implements AIP-81, a suspension opens a
-  wait on the principal. Suspension needs no human; resumption does. A
-  host MUST refuse a mandate naming an event no declared source can
-  produce.
+  decided.
+- **Surrender.** An agent can surrender its own mandate. Surrender
+  only ends a mandate: it never reopens, extends, widens or reissues
+  anything, and a surrendered mandate cannot be resumed.
+- **Tripwires.** `stop_when` conditions watch inbound events delivered
+  by an [AIP-60](/docs/aip-60) sentinel: the provider's webhook or poll
+  is turned into a `SentinelEvent` by the sentinel provider
+  (`parseInbound` for push). In a condition, `source` names the
+  sentinel provider instance, and equals the `source` URI of the
+  `SentinelEvent`s it produces; `event` equals the event `type`;
+  `count` is the number of matching events since issuance that trips
+  the condition. The host MUST refuse a mandate whose `source` is not a
+  sentinel it has declared for that action, or whose `event` that
+  sentinel cannot produce. When a condition is met the host suspends
+  the mandate and tells the principal. When the host implements AIP-81,
+  a suspension opens a wait on the principal. Suspension needs no
+  human; resumption does.
+
+### Limits on proposals
+
+An agent cannot widen its own authority by asking often.
+
+- A host MUST rate-limit `mandate_propose` per agent, with a
+  configurable limit and a non-zero default.
+- A proposal whose `payloadHash` equals one the principal refused
+  within a host-defined window is refused without asking the human.
+- Only the human decides a proposal. A refused proposal is never
+  re-presented by the host on the agent's behalf.
 
 ### Fingerprints
 
 A fingerprint is written `sha256:` followed by the lowercase hex SHA-256
-of a canonical byte string. Canonical forms:
+of a canonical byte string. Every string input is first normalized to
+Unicode NFC. Canonical forms:
 
 | Content | Canonical bytes |
 |---|---|
 | Mandate document | Canonical JSON as in AIP-7, UTF-8, no trailing newline. |
-| Template | Canonical JSON of `{ "text": <template text>, "variables": <variable schema> }`. The text is kept byte for byte (no trimming, no case change). The variable schema is a JSON object that bounds every variable. |
-| List (recipients, origins, identifiers) | Each item trimmed of surrounding whitespace; lowercased when the attribute is case-insensitive (for example the domain of an e-mail address, a hostname); duplicates removed; sorted in ascending order of UTF-16 code units; joined with a single `\n` (U+000A); UTF-8. An empty list is the empty string. |
-| Document or file | The exact bytes that leave. |
+| Template | Canonical JSON of `{ "text": <template text>, "variables": <variable schema> }`, UTF-8. The text is kept as written after NFC (no trimming, no case change). |
+| List (recipients, origins, identifiers) | Each item NFC-normalized, then trimmed of surrounding whitespace; an item empty after trimming makes the proposal invalid and it is refused; case-folded per the attribute's case rule (below); duplicates removed; sorted in ascending order of UTF-16 code units; joined with a single `\n` (U+000A); UTF-8. An empty list is the empty string. |
+| Document or file | The decoded body bytes: the content after any transport encoding (base64, quoted-printable, content compression) is removed. |
 
-- Each scope attribute's AIP-39 declaration says which canonical form
-  applies and which parts are case-insensitive. For an e-mail address,
-  only the domain is case-insensitive unless the action says otherwise.
-- The host recomputes the fingerprint from the call. It never takes a
-  fingerprint from the agent's arguments.
+**Case rules.** An attribute's case rule is `sensitive` (the default),
+`insensitive` (the whole item is lowercased), or `email` (only the part
+after the last `@` is lowercased). Until the AIP-39 amendment lands,
+the attribute's declaration in the host's action registry states the
+rule. With no declaration, the attribute is case-sensitive.
+
+**Variable schema.** An object keyed by variable name. Each value is
+one of:
+
+- `{ "type": "string", "maxLength": <integer> }`; `maxLength` is
+  required. A string value MUST NOT contain markup or links unless the
+  action's declaration allows them.
+- `{ "type": "number", "min": <number>, "max": <number> }`; both
+  optional.
+- `{ "type": "enum", "enum": [<string>, ...] }`; values deduplicated
+  and sorted as for a list.
+
+A variable used in the text and absent from the schema makes the
+template invalid.
+
+The host recomputes the fingerprint from the call. It never takes a
+fingerprint from the agent's arguments.
+
+#### Test vectors
+
+List, attribute with case rule `insensitive`, input
+`[" Example.COM", "example.org", "example.com "]`. Canonical bytes
+(11 + 1 + 11 bytes):
+
+```text
+example.com
+example.org
+```
+
+Fingerprint:
+`sha256:ac2b38975bd19d6953cbd29d1678bede0156db56785b9f5fc07beaf8b9d61940`.
+
+Template with text `Hello {{first_name}}, a short reminder about {{topic}}.`
+and variables `first_name` (string, maxLength 40) and `topic` (enum
+`invoice`, `meeting`). Canonical bytes (one line, no trailing newline):
+
+```json
+{"text":"Hello {{first_name}}, a short reminder about {{topic}}.","variables":{"first_name":{"maxLength":40,"type":"string"},"topic":{"enum":["invoice","meeting"],"type":"enum"}}}
+```
+
+Fingerprint:
+`sha256:031b96da81c3d5e243e4fcf6a7b9ed4e80eb669717e5e7f94e7c70b13448d20f`.
 
 ### The usage ledger
 
@@ -256,15 +348,25 @@ and recording its use are one atomic step:
 2. For each, check `not_before`, `expires_at`, revocation, suspension,
    scope match (recomputing attributes and fingerprints), and every cap
    against the ledger.
-3. If one admits the call, append `{callId, at, action, attributes
-   fingerprint, cap usage after}` and proceed. If none does, the call
-   is at level `ask`.
-4. On completion, append the result (`done`, `failed`). A failed call
-   does not return its count unless the implementor reports that no
-   effect occurred.
+3. If one admits the call, append a `pending` entry `{callId, at,
+   action, attributes fingerprint, cap usage after}` before the call
+   runs, and proceed. If none does, the call is at level `ask`.
+4. When the implementor returns, the host appends the resolution of
+   that entry: `done` or `failed`.
 
-Two concurrent calls MUST NOT both be admitted by the last unit of a
-cap. The ledger is hash-chained in the AIP-7 audit log.
+Rules:
+
+- A `pending` entry counts against every cap, including sliding
+  windows, from the moment it is written.
+- A `pending` entry not resolved within a host-defined delay counts as
+  consumed, as if `done`.
+- A `failed` entry still counts, unless the host, from the
+  implementor's own result, records that no effect occurred. Only the
+  host returns a count. An agent never does, and nothing an agent says
+  about a call changes its entry.
+- Two concurrent calls MUST NOT both be admitted by the last unit of a
+  cap.
+- The ledger is hash-chained in the AIP-7 audit log.
 
 ### Enforcement
 
@@ -313,8 +415,9 @@ bypassed by the actuator.
   attributes from the call and its own state, never from the agent's
   arguments. An actuator call whose attributes the server cannot compute
   is refused. An actuator reaches no effect at a weaker level than the
-  named tool for the same effect. What these attributes are for a
-  browser is an [AIP-63 amendment](#required-amendments).
+  named tool for the same effect. When the actuator is an AIP-63
+  browser, its attributes and effect points are those of the
+  [AIP-63 amendment](#required-amendments).
 - **The server refuses on its own.** The host decides and the server
   enforces. The host forwards every effectful actuator call with a
   decision receipt. A conforming server executes such a call only with a
@@ -328,6 +431,7 @@ bypassed by the actuator.
 ```json
 {
   "schema": "mandate.receipt/v1",
+  "audience": "mcp://browser-server.example",
   "mandate": "mnd_...",
   "approval": null,
   "action": "browser:actuate",
@@ -336,31 +440,44 @@ bypassed by the actuator.
   "decision": "allow",
   "usage": [{ "cap": 0, "used": 3, "value": 10 }],
   "issuedAt": "2026-12-12T09:14:03Z",
-  "expiresAt": "2026-12-12T09:14:33Z",
+  "expiresAt": "2026-12-12T09:15:03Z",
   "sig": { "alg": "ed25519", "kid": "host-2026-12", "value": "..." }
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `mandate` | The mandate that admitted the call, or `null` when an approval did. |
-| `approval` | The consumed AIP-7 approval, or `null` under a mandate. |
+| `audience` | The identifier of the receiving server, as the host has registered it. |
+| `mandate` | The mandate that admitted the call. |
+| `approval` | The consumed AIP-7 approval that admitted the call. |
 | `action` | The declared action id. |
 | `callId` | The host's id for this call. |
 | `attributes` | Fingerprint of the canonical JSON of the call's scope attributes and arguments, as computed by the host. |
 | `decision` | `allow` or `deny`. |
-| `usage` | For each cap of the mandate, its index, the usage after this call, and its value. |
-| `issuedAt`, `expiresAt` | The receipt is valid only between these instants. `expiresAt` SHOULD be at most a minute after `issuedAt`. |
-| `sig` | A signature (`ed25519`) or a MAC (`hmac-sha256`) over the canonical JSON of every other field, with a key the agent does not hold. `kid` names the key. |
+| `usage` | For each cap of the mandate: `cap`, the index of that cap in the `caps` array of the canonical mandate; `used`, the usage after this call; `value`, the cap. Empty under an approval. |
+| `issuedAt`, `expiresAt` | The receipt is valid only between these instants. |
+| `sig` | A signature or MAC over the canonical JSON of every other field (including `audience`), with a key the agent does not hold. `kid` names the key. |
 
+- **Exactly one admitter.** Exactly one of `mandate` and `approval` is
+  non-null. A receipt with both or neither is invalid.
+- **Lifetime.** `expiresAt` MUST be at most a host-defined bound after
+  `issuedAt`. The bound MUST be short; 60 seconds is a reasonable
+  value.
+- **Algorithms.** `ed25519` is the default. `hmac-sha256` is allowed
+  only when the server and the host are in the same trust domain (one
+  operator holds both keys and the agent can reach neither).
 - **Transport.** Over MCP, the host puts the receipt in the request's
   `_meta` under the key `agentproto/mandate-receipt`. Other transports
   carry it in an equivalent per-call metadata field, never in the
   arguments the agent wrote.
-- **Verification.** The server checks the signature, the validity
-  window, `decision: allow`, the action, and that `attributes` matches
-  its own recomputation for the call. A receipt is single-use: the
-  server keeps the `callId` values it has accepted until they expire.
+- **Verification.** The server checks the signature, that `audience`
+  is its own identifier, the validity window, `decision: allow`, the
+  action, and that `attributes` matches its own recomputation for the
+  call.
+- **Replay.** A receipt is single-use. The server MUST either persist
+  the `callId` values it has accepted until their `expiresAt`, across
+  restarts, or refuse every receipt whose `issuedAt` is earlier than its
+  own start.
 
 ### Requested levels in the manifest
 
@@ -385,15 +502,34 @@ behaviors:
 |---|---|
 | `mandate_list` | The caller's mandates, with remaining caps and expiry. |
 | `mandate_explain` | See above. |
-| `mandate_propose` | Create the approval request for a mandate document. |
-| `mandate_surrender` | Give up one of the caller's own mandates. |
+| `mandate_propose` | Create the approval request for a mandate document. Rate-limited per agent; the host sets or verifies `principal` (see [Limits on proposals](#limits-on-proposals)). |
+| `mandate_surrender` | End one of the caller's own mandates. Never reopens or widens anything. |
 
 Operator and principal surfaces: list all, revoke, resume a suspended
 mandate, read a ledger.
 
-Lifecycle events (names to be registered per AIP-37 / AIP-71 naming):
-issued, used, exhausted, suspended, revoked, expired, and a refusal
-event carrying the rule that refused.
+### Lifecycle and audit events
+
+The host appends an AIP-7 `audit-event` for each of these actions, and
+the same names are the lifecycle event names this AIP asks AIP-37 to
+add to its vocabulary (see [Required amendments](#required-amendments)):
+
+| Action | When |
+|---|---|
+| `mandate:proposed` | A proposal became an approval request. |
+| `mandate:issued` | The issuing approval was consumed and the mandate written. |
+| `mandate:used` | A `pending` ledger entry was written. |
+| `mandate:resolved` | A ledger entry was resolved `done` or `failed`. |
+| `mandate:exhausted` | A cap reached its value. |
+| `mandate:suspended` | A tripwire was met. |
+| `mandate:resumed` | The principal resumed a suspended mandate. |
+| `mandate:revoked` | The principal revoked it. |
+| `mandate:surrendered` | The agent surrendered it. |
+| `mandate:expired` | `expires_at` passed. |
+| `mandate:refused` | A call or a proposal was refused; carries the rule that refused. |
+
+Each event carries the mandate id (when there is one), the call id or
+approval id, and the ledger entry hash where one exists.
 
 ### Conformance
 
@@ -404,23 +540,33 @@ A conforming host passes, for every effectful action it offers at
    one, an exhausted cap, a scope mismatch (one character of the
    template changed; one recipient added), and with the decision engine
    stopped, the action does not run through any offered path.
-2. **Concurrency test.** N parallel calls against a cap of 1 produce
-   exactly one effect.
-3. **Undeclared calls.** A mandate naming `tool:invoke`, or an action
-   with no declared scope attributes, is refused at issuance.
+2. **Concurrency test.** At least 50 simultaneous calls against a cap
+   of 1 produce exactly one effect.
+3. **Issuance tests.** A mandate naming `tool:invoke`, an action with
+   no declared scope attributes, no `expires_at`, or a duration above
+   the maximum is refused. A second use of a consumed issuing approval
+   is refused. A decision on another `approvalId`, or from a channel
+   without `preview:full`, does not issue the mandate.
 4. **Receipt tests.** For a server with generic actuators: an effectful
    actuator call with no receipt, with a receipt for another call, with
-   an expired receipt, and with a replayed receipt is refused by the
-   server itself.
+   a receipt for another `audience`, with an expired receipt, with a
+   replayed receipt, and with a receipt replayed after the server
+   restarted, is refused by the server itself.
 5. **Reconciliation.** When the effect provider exposes a statement of
    what it did (messages actually sent, payments actually made), the
    host MUST provide a report that joins that statement with the
-   approvals consumed and the mandate ledgers, and lists every effect
-   with no authorization. When it does not, the host SHOULD provide
-   the same report from the best record it has, and says which. A
-   conforming deployment's report is empty.
-6. **Audit.** Every issuance, use, suspension and revocation is in the
-   AIP-7 chain and verifiable offline.
+   approvals consumed and the mandate ledgers. When it does not, the
+   host SHOULD provide the same report from the best record it has, and
+   says which. The report has at least: the provider, the period, the
+   count of effects per mandate and per consumed approval, and the
+   mismatches (each effect with no authorization, and each authorized
+   use with no effect). A conforming deployment has no effect without
+   authorization.
+6. **Audit.** Every event listed in
+   [Lifecycle and audit events](#lifecycle-and-audit-events) is in the
+   AIP-7 chain, and a verifier can, offline, replay the chain and
+   recompute every mandate's cap usage from its `mandate:used` and
+   `mandate:resolved` entries.
 
 ## Required amendments
 
@@ -429,9 +575,10 @@ amendment of the AIP concerned, not by this document.
 
 | AIP | Amendment |
 |---|---|
-| AIP-7 | A stronger issuing approval for mandates: (a) decided one at a time, never in a batch; (b) only on a channel marked able to show the whole preview; (c) a recorded proof that each fingerprinted content was shown before the decision; (d) a preview rendered by the host from the pinned payload, since `preview` is not covered by `payloadHash` today. |
-| AIP-38 | (a) Structured scope: a grant's `scope` may be an object of named attributes, not only a string, with matching per attribute (exact, fingerprint, list membership). (b) Count caps per attribute value (`per_attribute`, for example per recipient). (c) `not_before` and an absolute end on grants and limits. (d) Amount limits in any currency, beyond `spend-usd`, accumulating an amount attribute of the action. |
-| AIP-39 | Actions declare their scope attributes: name, type, required or optional, canonical form and case rules, and how the host extracts each from a call (from the executed request, never from the agent's description of it). |
+| AIP-7 | (a) A `purpose` field on an approval request, with the value `"mandate"` marking a mandate issuance. (b) For such a request: one decision per `approvalId`, never counted for another. (c) A channel capability `preview:full`, declared by a channel that can display the whole host-rendered preview; a mandate issuance is decided only on such a channel. (d) A recorded proof that each fingerprinted content was displayed before the decision. (e) A preview rendered by the host from the pinned payload, since `preview` is not covered by `payloadHash` today. |
+| AIP-37 | Add the mandate lifecycle event names of [Lifecycle and audit events](#lifecycle-and-audit-events) to the vocabulary. |
+| AIP-38 | Dated amendments that change the shape of grants and limits, and therefore need versioning per AIP-1: either new optional fields alongside the string `scope` (so existing policies stay valid), or a superseding revision. (a) Structured scope: a grant's scope may be an object of named attributes, with matching per attribute (literal, fingerprint, list membership). (b) Count caps per attribute value (`per_attribute`, for example per recipient). AIP-38 today makes `per` and `window` mutually exclusive; the amendment must say how `per_attribute` composes with `window` (this AIP needs both together: one per recipient per seven days). (c) `not_before` and an absolute end on grants and limits. (d) Amount limits in any currency, beyond `spend-usd`, accumulating an amount attribute of the action. |
+| AIP-39 | Actions declare their scope attributes: name, type (fingerprint or literal), required or optional, canonical form and case rule, and how the host extracts each from a call (from the executed request, never from the agent's description of it). |
 | AIP-42 | The `behaviors` map ([AIP-42 amendment draft](/docs/aip-42)) carries the `mandate/v1` block defined in [Requested levels in the manifest](#requested-levels-in-the-manifest). |
 | AIP-63 | Browser actuator attributes and effect points: (a) actions for actuators (`browser:actuate`, `browser:evaluate`, `browser:raw`) with attributes the server computes: whether the profile carries a person's identity or sessions, the page origin, and for evaluate and raw the method; (b) effect points that stay `ask` inside a mandate on an identity-bearing profile: form submission, a request with a body to an origin outside the mandate, file upload, a download leaving the sandbox, payment and permission dialogs; (c) script evaluation and raw commands are `ask` per call on an identity-bearing profile, with the script pinned, unless the scope lists exact read-only methods; (d) short interaction mandates (this profile, these origins, N calls, M minutes); (e) observation (screenshots, DOM reads, navigation to allowed origins) is outside mandates except on profiles marked as holding private data. How a server detects effect points on arbitrary pages is for AIP-63 to settle; it is not a conformance requirement of this AIP. |
 
@@ -470,6 +617,11 @@ because they were away.
 already use "autonomy" for coarse, agent-wide hints. The per-action
 level is an authorization decision, so it gets its own name.
 
+**Why tripwires come from AIP-60.** A complaint or a bounce arrives
+from the provider. AIP-60 is how inbound provider events enter a host,
+verified and normalized. AIP-76 projects a host's own events outward;
+it is not a source of provider events.
+
 **Why a reconciliation report in conformance.** A host can prove what
 it refused; it cannot prove that no path exists outside it. Comparing
 against the provider's record is the only check that catches an effect
@@ -477,12 +629,11 @@ the host never saw.
 
 ### Prior art
 
-- **AP2 (Agent Payments Protocol).** AP2 has open and closed mandates
-  for payments, shows the mandate content on a trusted surface the
-  agent does not control, and returns a signed mandate receipt. AIP-82
-  takes the same three ideas (a human-approved bounded authority,
-  rendered outside the agent, with a verifiable receipt) and applies
-  them to any declared action, not only payments.
+- **AP2 (Agent Payments Protocol).** AP2's glossary describes open and
+  closed mandates, mandate content shown to the user on a trusted,
+  non-agentic surface, and a mandate receipt. AIP-82 applies the same
+  ideas (a human-approved bounded authority, shown outside the agent,
+  with a receipt) to any declared action, not only payments.
 - **OAuth Rich Authorization Requests** (RFC 9396,
   `authorization_details`). RAR carries structured, typed authorization
   in an OAuth request. AIP-82 scope attributes are close in shape. A
@@ -497,9 +648,9 @@ the host never saw.
   are neighbours: a host may use such a token as the credential behind
   a mediated path. AIP-82 does not depend on any of them.
 - **Stripe Shared Payment Tokens and the OpenAI Delegated Payment
-  spec.** Both bound a payment credential an agent can use (amount,
-  merchant, expiry). They are payment rails a mandated action can call;
-  a mandate decides whether the agent may call them.
+  Spec.** Payment credentials an agent can use, bounded by amount and
+  expiry, and revocable. They are payment rails a mandated action can
+  call; a mandate decides whether the agent may call them.
 - **AIP-49 WALLET.** The envelope bounds what an agent may spend. A
   mandate does not replace it: for spending, the envelope is the
   authority and the mandate is a stricter, content-scoped bound on top.
@@ -535,16 +686,23 @@ observe-only mode.
   host from the document; free-text fields are bounded and rendered as
   data; fingerprinted contents are shown. One tap on a mandate is worth
   many taps on single acts, which is why its approval is stricter.
+- **Asking until yes.** An agent could re-propose until a tired human
+  accepts. Proposals are rate-limited, a refused payload is not asked
+  again within a window, and the agent cannot pick who is asked.
 - **Scope smuggling.** Attributes not covered by scope are
   unconstrained; hence required attributes and host-side extraction.
+- **Look-alike content.** Two strings that render the same can differ in
+  bytes. NFC normalization removes one class of difference; the preview
+  shows the exact content, not a summary of it.
 - **Injected instructions.** Content from third parties (an inbound
   message) can instruct an agent to act. Under `standing` the scope and
   caps are the only defence: they bound what any instruction can
   obtain. Hosts SHOULD keep recipients, not just templates, in scope,
   and a per-recipient cap.
 - **Receipt theft and replay.** A receipt is bound to one call by its
-  attribute fingerprint, is short-lived and single-use, and is signed
-  with a key the agent does not hold.
+  attribute fingerprint and to one server by its `audience`, is
+  short-lived and single-use, and is signed with a key the agent does
+  not hold.
 - **Harness-level bypass modes.** Some harnesses can run with their own
   permission prompts disabled. Enforcement in this AIP does not rely on
   harness prompts.
@@ -559,11 +717,12 @@ observe-only mode.
    unchanged many times in a row? Useful, but it invites drafting
    grants from habit; left out of v1.
 
-Resolved: amount caps and AIP-49. When an action spends from a wallet,
-the AIP-49 envelope is the authority and a mandate `amount` cap can
-only be stricter (see [The mandate](#the-mandate)).
+Resolved: amount caps and AIP-49. When the host implements AIP-49 and
+an action spends from a wallet, the AIP-49 envelope is the authority
+and a mandate `amount` cap can only be stricter (see
+[The mandate](#the-mandate)).
 
 ## See also
 
-- [AIP-7](/docs/aip-7), [AIP-38](/docs/aip-38), [AIP-39](/docs/aip-39), [AIP-49](/docs/aip-49), [AIP-63](/docs/aip-63), [AIP-71](/docs/aip-71), AIP-81
+- [AIP-7](/docs/aip-7), [AIP-37](/docs/aip-37), [AIP-38](/docs/aip-38), [AIP-39](/docs/aip-39), [AIP-49](/docs/aip-49), [AIP-60](/docs/aip-60), [AIP-63](/docs/aip-63), [AIP-71](/docs/aip-71), [AIP-76](/docs/aip-76), AIP-81 (FOLLOW-UP, draft)
 - [Related standards](/docs/related-standards)
