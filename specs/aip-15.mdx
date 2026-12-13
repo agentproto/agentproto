@@ -18,8 +18,8 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/15
 layer: capabilities
 package: "@agentproto/workflow"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/workflow
-version: 1.0.0
-updated: 2026-12-11
+version: 1.0.1
+updated: 2026-12-13
 ---
 
 | Field | Value |
@@ -27,7 +27,7 @@ updated: 2026-12-11
 | AIP | 15 |
 | Title | WORKFLOW (workflow/v1): abstract orchestration manifest |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Type | Schema |
 | Domain | workflows.sh |
 | Requires | [AIP-7](/docs/aip-7), [AIP-14](/docs/aip-14) (TOOL), [AIP-16](/docs/aip-16) (IO), [AIP-30](/docs/aip-30) (DRIVER), [AIP-58](/docs/aip-58) (RUN — agent step outcome) |
@@ -150,7 +150,7 @@ YAML frontmatter, delimited by `---` lines. Case-sensitive.
 | `suspendable` | boolean | derived | `true` iff any step has `kind: "suspend"` or `kind: "approval"`. Adapters MAY use this to pick storage (durable vs in-memory). |
 | `triggers` | object[] | `[]` | Events that start the workflow. See [Triggers](#triggers). **Legacy form** — for recurring schedules prefer the new `routines:` field (decoupled, see below). |
 | `routines` | (ref \| inline)[] | `[]` | [AIP-41 ROUTINE.md](/docs/aip-41) refs that fire this workflow. Decoupled from the workflow body — one schedule can drive N workflows; one workflow can be driven by N schedules. Each entry follows the `inline \| ref \| file` pattern. Preferred over inline `triggers: [{ kind: schedule }]`. |
-| `requires` | object | `{}` | Capability requirements per [AIP-7](/docs/aip-7). Same shape as [TOOL.md](/docs/aip-14). |
+| `requires` | object | `{}` | **Deprecated.** Capability requirements per [AIP-7](/docs/aip-7). Env, secrets and network needs move to the DRIVER of each tool step; hosts accept this field during the deprecation window (see [Execution context lives in the DRIVER](#execution-context-lives-in-the-driver)). |
 | `approval` | string | `"per-step"` | Default approval class applied to every step lacking its own `approval`. Same vocabulary as [AIP-14](/docs/aip-14): `"auto"`, `"always"`, `"on-mutate"`, `"policy:<ref>"`. |
 | `risk_level` | 0–3 | max of step risks | Workflow-level autonomy gate. Used when the *whole* workflow is dispatched via a parent agent. |
 | `timeout_ms` | int | `600000` (10 min) | Hard wall-clock cap on the entire run. |
@@ -218,32 +218,52 @@ result:
 `$steps.<id>.*`, literals; objects resolve recursively). It is OPTIONAL:
 omit it and the output is the final step's result, the prior behaviour.
 
-### Runner / Secrets / Network
+### Execution context lives in the DRIVER
 
-These three blocks compose the workflow's execution context:
+A WORKFLOW.md declares no execution context. The runner
+([AIP-17](/docs/aip-17)), the secrets ([AIP-19](/docs/aip-19)) and the
+network egress allowlist all belong to the DRIVER
+([AIP-30](/docs/aip-30)) that implements each `kind: "tool"` step's
+TOOL.md. Resolution is per step, so two steps of one workflow MAY run
+under different runners, secrets and egress rules.
 
-- **`runner`** ([AIP-17](/docs/aip-17)) — process boundary: engine
-  (`subprocess` (default) | `sandbox` | `in-process`), optional
-  container image, declarative `needs` (language/native/npm/pip),
-  resource limits.
-- **`secrets`** ([AIP-19](/docs/aip-19)) — env-var bindings:
-  vault slugs, OAuth drivers, plain values.
-- **`network`** (top-level) — egress allowlist for outbound HTTP.
+This matches [Removed](#removed-formerly-part-of-aip-15-moved-to-per-step-toolmd--their-aip-30-driver-bindings):
+`code`, `run`, `runner`, `secrets` and `network` MUST NOT appear in the
+manifest, and a host MUST reject a manifest that carries them with an error
+that names the DRIVER field to use instead.
 
-The downgrade rule (untrusted-source `in-process` requests forced
-to `subprocess`) and host responsibilities are normative in
-AIP-17. AIP-15 imports them unchanged.
+Deprecated fields accepted during the deprecation window:
 
-Workflow-specific notes:
+| Field | Status | What a host does |
+|---|---|---|
+| `entry` | Deprecated alias | Accepts it, warns, and reconciles it with the manifest's `steps` (see below). |
+| `runtime` | Deprecated | Accepts it, warns. Its runner, env and network content is not applied to the workflow; the author moves it to the DRIVER. |
+| `requires` | Deprecated | Accepts it, warns. No entry is applied at the workflow level during the window; the author moves each one as listed below. |
+
+Where each `requires` entry goes:
+
+| `requires` key | Becomes |
+|---|---|
+| `env`, `secrets` | The DRIVER's `driver.auth.ref` (a SECRETS.md, AIP-19). |
+| `network` | The DRIVER's `driver.network.egress`. |
+| `fs.read` | The workflow's `inputsFiles` ([AIP-16](/docs/aip-16)). |
+| `fs.write` | The workflow's `outputsFiles` ([AIP-16](/docs/aip-16)). |
+| `tools` | Nothing: the tools a workflow needs are the TOOL.md ids its `kind: "tool"` steps reference. |
+
+`entry` names a file whose exported steps mirror the manifest's `steps`.
+When both are present a host MUST reconcile them by step id: a step present
+on only one side is an error, and a step whose kind differs between the two
+is an error. New manifests omit `entry`.
+
+Host notes:
 
 - Hosts MAY refuse step kinds that require host-side persistence
   (`kind: "suspend"`, `kind: "approval"`, deep `kind: "subworkflow"`
-  chains) when `runner.engine: "sandbox"` is in use. When refused,
-  the host MUST reject the workflow at registration with a clear
-  error.
-- A workflow body authored under `.workflows/` SHOULD be treated
-  as untrusted by the host and silently downgraded to `subprocess`
-  if it requests `in-process`.
+  chains) when the DRIVER resolved for a step runs in a sandbox runner.
+  When refused, the host MUST reject the workflow at registration with a
+  clear error.
+- The downgrade rule (untrusted-source `in-process` requests forced to
+  `subprocess`) is normative in AIP-17 and applies to the DRIVER's runner.
 
 ### Steps
 
@@ -1021,30 +1041,36 @@ through:
 
 ## Compatibility
 
-### With AIP-26 / AIP-17 / AIP-19 (2026-04-30 revision)
+### With AIP-26 / AIP-17 / AIP-19 (2026-04-30 revision, corrected 2026-12-13)
 
-The 2026-04-30 revision adds top-level `code:`, `run:`, `runtime:`,
-`secrets:`, `network:` blocks defined in their respective sibling
-AIPs, and removes the legacy `entry:` and `runtime:` shapes from
-the manifest. The migration mirrors AIP-14 § Compatibility:
+The 2026-04-30 revision described top-level `code`, `run`, `runtime`,
+`secrets` and `network` blocks on the manifest. That reading contradicted
+[Removed](#removed-formerly-part-of-aip-15-moved-to-per-step-toolmd--their-aip-30-driver-bindings)
+and is withdrawn (2026-12-13 revision): a WORKFLOW.md is orchestration only,
+and the execution context lives in the DRIVER of each tool step. The legacy
+manifest fields map to DRIVER fields:
 
 ```
-manifest.entry           → manifest.run            (single-file → string-path form)
-manifest.runtime.mode    → manifest.runtime.engine
-manifest.runtime.env     → manifest.secrets        (per AIP-19)
-manifest.runtime.fs      → manifest.inputsFiles / outputsFiles  (per AIP-16)
-manifest.runtime.network → manifest.network        (top-level)
-manifest.runtime.cpu_ms_max     → manifest.runtime.limits.cpu_ms
-manifest.runtime.memory_mb_max  → manifest.runtime.limits.memory_mb
-manifest.runtime.timeout_ms     → manifest.runtime.limits.timeout_ms
+manifest.entry                  → deprecated alias; reconciled with manifest.steps
+manifest.runtime.mode           → driver.runner.engine        (AIP-17)
+manifest.runtime.env            → driver.auth.ref             (SECRETS.md, AIP-19)
+manifest.runtime.fs             → manifest.inputsFiles / outputsFiles  (AIP-16)
+manifest.runtime.network        → driver.network.egress
+manifest.runtime.cpu_ms_max     → driver.runner.limits.cpu_ms
+manifest.runtime.memory_mb_max  → driver.runner.limits.memory_mb
+manifest.runtime.timeout_ms     → driver.runner.limits.timeout_ms
+manifest.requires.env           → driver.auth.ref
+manifest.requires.secrets       → driver.auth.ref
+manifest.requires.network       → driver.network.egress
+manifest.requires.fs.read       → manifest.inputsFiles       (AIP-16)
+manifest.requires.fs.write      → manifest.outputsFiles      (AIP-16)
+manifest.requires.tools         → (dropped; derived from the steps' tool references)
 ```
 
-Note: this table previously named the block `runner`; the canonical
-`WORKFLOW.schema.json` (the `"runtime"` property) and the shipped
-`packages/workflow/src/schema.ts` both name it `runtime` — the prose
-now aligns with the schema and the implementation.
-
-Hosts SHOULD accept both shapes during the deprecation window.
+`entry`, `runtime` and `requires` are deprecated, not removed: hosts MUST
+accept them during the deprecation window and SHOULD warn, naming the DRIVER
+field to move the content to. Hosts MUST NOT accept `run`, `code`, `secrets`
+or `network` at the manifest level, even during the window.
 
 ### Output `result` mapping (2026-06-12 revision)
 
@@ -1187,4 +1213,5 @@ The reference implementation is [`@agentproto/workflow`](https://github.com/agen
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.1 | 2026-12-13 | Execution context (runner, secrets, egress) lives in the DRIVER; Runner / Secrets / Network section and migration table rewritten to agree with Removed. `entry`, `runtime` and `requires` deprecated and accepted during the window. |
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
