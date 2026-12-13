@@ -238,7 +238,17 @@ Deprecated fields accepted during the deprecation window:
 |---|---|---|
 | `entry` | Deprecated alias | Accepts it, warns, and reconciles it with the manifest's `steps` (see below). |
 | `runtime` | Deprecated | Accepts it, warns. Its runner, env and network content is not applied to the workflow; the author moves it to the DRIVER. |
-| `requires` | Deprecated | Accepts it, warns. Its `env`, `secrets` and `network` entries are not applied to the workflow; the author moves them to the DRIVER. |
+| `requires` | Deprecated | Accepts it, warns. No entry is applied at the workflow level during the window; the author moves each one as listed below. |
+
+Where each `requires` entry goes:
+
+| `requires` key | Becomes |
+|---|---|
+| `env`, `secrets` | The DRIVER's `driver.auth.ref` (a SECRETS.md, AIP-19). |
+| `network` | The DRIVER's `driver.network.egress`. |
+| `fs.read` | The workflow's `inputsFiles` ([AIP-16](/docs/aip-16)). |
+| `fs.write` | The workflow's `outputsFiles` ([AIP-16](/docs/aip-16)). |
+| `tools` | Nothing: the tools a workflow needs are the TOOL.md ids its `kind: "tool"` steps reference. |
 
 `entry` names a file whose exported steps mirror the manifest's `steps`.
 When both are present a host MUST reconcile them by step id: a step present
@@ -1052,6 +1062,9 @@ manifest.runtime.timeout_ms     → driver.runner.limits.timeout_ms
 manifest.requires.env           → driver.auth.ref
 manifest.requires.secrets       → driver.auth.ref
 manifest.requires.network       → driver.network.egress
+manifest.requires.fs.read       → manifest.inputsFiles       (AIP-16)
+manifest.requires.fs.write      → manifest.outputsFiles      (AIP-16)
+manifest.requires.tools         → (dropped; derived from the steps' tool references)
 ```
 
 `entry`, `runtime` and `requires` are deprecated, not removed: hosts MUST
