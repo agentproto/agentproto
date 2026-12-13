@@ -11,8 +11,8 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.1.0
-updated: 2026-12-11
+version: 1.2.0
+updated: 2026-12-13
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.1.0 |
+| Version | 1.2.0 |
 | Type | Core |
 | Domain | governance.sh |
 | Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54) |
@@ -610,7 +610,9 @@ declare it in `channels`.
 
 This amendment specifies the primitive only. Migrating other approval-like
 mechanisms onto it (acknowledgement of a policy, held tool permissions,
-workflow approval steps, and similar) is out of scope. Each of those
+workflow approval steps, and similar) is out of scope here; held tool
+permissions and workflow approval steps are taken up by the
+[2026-12-13 approvable targets amendment](#the-2026-12-13-approvable-targets-amendment-draft). Each of those
 currently proves nothing about a human having decided, and routing them
 through approval requests would close that gap, but that is separate work
 for the hosts that carry them. Also out of scope: additional channels,
@@ -1039,6 +1041,312 @@ rule above requires. It records `consumedBy` on the request, and
 performs the cancel on a human's drop through an operator-side cancel
 path.
 
+## The 2026-12-13 approvable targets amendment (draft)
+
+This amendment (version 1.2.0) lets one engine, one record and one
+answer path cover every moment a human is asked to allow something: an
+app tool call, an imported tool call, a held tool permission of a
+harness, and a workflow approval step. It supersedes the sentence of
+§Out of scope that leaves "held tool permissions" and "workflow approval
+steps" out, and nothing else in that section. It adds no outcome
+format: an approve is the same `signature`, a deny and a cancel are the
+same `audit-event`. A host that does not implement it behaves exactly as
+before, and a host MAY implement any subset of the subsections below.
+
+*Normative identifiers (field names, literals, action names) are English
+and final.*
+
+### Approvable targets
+
+An **approvable target** is the thing a human is asked to allow. Each one
+has a stable identifier, written as a string in this grammar:
+
+```
+target          = app-target / action-target / imported-target
+                / harness-target / workflow-target
+app-target      = "app:" owner "/" name
+action-target   = "action:" action-id
+imported-target = alias "/" name
+harness-target  = "harness:" owner "/" name
+workflow-target = "workflow:" owner "/" name
+```
+
+| Space | Identifier | Example |
+|---|---|---|
+| App tool | `app:<app>/<tool>` | `app:crm/send_mail` |
+| Declared action ([AIP-39](/docs/aip-39)) | `action:<action-id>` | `action:mail:send` |
+| Imported tool | `<alias>/<tool>` | `mail/send` |
+| Harness tool call | `harness:<harness>/<tool>` | `harness:cli-agent/Bash` |
+| Workflow step | `workflow:<workflow-id>/<step-id>` | `workflow:review/publish` |
+
+Rules:
+
+- `owner`, `alias` and `action-id` contain no `/` and, except for an
+  `action-id` (which keeps the `<target_kind>:<verb>` form of AIP-39),
+  no `:`. `name` is the rest of the string after the first `/`; it MAY
+  contain `/` and MUST NOT contain whitespace. An `alias` MUST NOT equal
+  `app`, `action`, `harness` or `workflow`, so the text before the first
+  `:` or `/` always tells the space.
+- A host's own native tools are identified like imported ones, under an
+  alias the host reserves for itself.
+- Matching is case-sensitive on the whole string. A **pattern** is a
+  target, or a prefix of one followed by a single `*`. `*` alone matches
+  every target; a pattern without `*` matches only itself. No other
+  wildcard exists. When several patterns match, the exact target wins,
+  then the longest prefix.
+- A tool that implements a declared action ([AIP-39](/docs/aip-39))
+  is covered by both its own target and the `action:<id>` target. The
+  tool's own target is looked up first.
+- An approval request MAY carry an OPTIONAL `target` (string, one
+  identifier of the grammar above). When present it is the canonical
+  value. `kind` keeps its existing free-form meaning and is not removed
+  or rewritten: a host that wrote `kind` values such as
+  `app-tool:<app>/<tool>` or `imported-tool:<alias>/<tool>` before this
+  amendment MAY derive the target of an old record from its `kind` by a
+  pure function, and MUST NOT treat the derived value as more authoritative
+  than a stored `target`.
+- `target` is display and routing metadata. It is not covered by
+  `payloadHash`, and a decision never depends on it.
+
+### Held tool permissions and workflow steps as approvals
+
+A host that holds a harness tool permission, or that pauses a workflow
+at an `approval` step, MAY represent the pause as an `approval-request`.
+When it does, the request follows every rule of this AIP: pinned
+payload, declared channels, signature on approve, audit event on deny,
+single consumption where there is something to consume. The rest of this
+subsection says what is specific to these two targets.
+
+**Harness tool permission.**
+
+- `target` is `harness:<harness>/<tool>`. The pinned payload is a JSON
+  object naming at least the session, the tool call id, the tool name
+  and a SHA-256 of the tool input (the input itself MAY stay in the
+  host's memory; see the preview rule below).
+- The host does not execute the tool, so there is nothing to consume. An
+  approve here attests that **a human saw this tool call and its input**.
+  It does NOT attest that this call, or only this call, was executed: a
+  harness can issue another call with the same id or other arguments.
+  A host MUST NOT present such an approval as equivalent to a consumed
+  approval of an app tool.
+- When the host cannot block the harness (the harness answers its own
+  permission requests, or has no hold), the host MUST NOT report the
+  target as protected by `human` mode, and MUST say so wherever it shows
+  the effective mode (see Modes below). It never reports a protection it
+  cannot enforce.
+
+**Workflow approval step.**
+
+- `target` is `workflow:<workflow-id>/<step-id>`, and the record carries
+  the lineage of the run (workflow, run, step) in whatever origin field
+  the host keeps.
+- A workflow step without a human decision MUST NOT approve itself unless
+  the effective mode of its target is `auto` by an explicit setting (see
+  Modes). A host that resumed such steps silently before this amendment
+  SHOULD make that behaviour an explicit `auto` setting.
+- When the run cannot resume (for example the host restarted and the run
+  was lost), the host MUST cancel the linked request with reason
+  `host-restart` rather than leave a request that a human can still
+  approve for nothing.
+
+**Preview and sensitive data.** The `preview` of such a request is what a
+human sees. The host MUST truncate it to a bounded size and MUST mask
+values that look like secrets (tokens, keys, `Authorization` headers)
+before it is persisted or announced, including in free text such as a
+shell command. The masking applies to the stored `preview`, never to the
+object that was hashed.
+
+**Lifecycle.** A request for a held permission:
+
+- expires at the earliest of its configured delay and the end of the
+  session it belongs to, and the host MUST check `expiresAt` again at
+  the moment it applies an approve: an approve that arrives or is applied
+  after `expiresAt` is not applied;
+- is cancelled when its session ends (cancel reason `session-ended`);
+- MAY be `approved` and not applied, when the harness is gone by the time
+  the decision is applied. The host then keeps `approved`, records that
+  application failed, and emits an event. A second decision is not
+  accepted.
+
+A cancel reason is carried in the `input` of the `approval:cancelled`
+audit event as `reason`. This amendment names `delegated` (below),
+`session-ended` and `host-restart`; other values are allowed.
+
+### Modes: `auto`, `human`, `bypass`
+
+An **operator policy** says, per target, how the host treats a call when
+the declared rules would otherwise leave room. It has three modes:
+
+| Mode | Effect |
+|---|---|
+| `auto` | The call proceeds without a request. |
+| `human` | The host opens an approval request and the call waits for a human decision on a declared channel. |
+| `bypass` | The call proceeds without a request, and without honouring an `ask` verdict. |
+
+Rules:
+
+1. **A layer above the declared class, never a change of it.** The mode
+   is a policy of the operator running the host. It does not edit the
+   `approval` class declared by a tool or an action, and it is not an
+   implementor narrowing or widening that class. This keeps
+   [AIP-39](/docs/aip-39) intact: an implementor MUST NOT widen the
+   declared class, and an operator's `bypass` for one target in one
+   deployment is not an implementor. The class stays what its author
+   declared and stays visible to anything that reads it.
+2. **`deny` means deny, everywhere.** An explicit `deny` (a grant
+   refusing the call, a `deny` verdict of the host's action gate) refuses
+   the call in every mode, `bypass` included. A mode is never a way to
+   obtain what a `deny` refuses. A host MUST NOT map a rule action that
+   its users read as "refuse" to a prompt without documenting that
+   mapping; a host that keeps such a legacy mapping says so where it
+   explains the effective mode.
+3. **`ask` forces `human`, except under `bypass`.** A verdict "ask a
+   human" from the host's action gate yields `human` whatever the declared
+   class says, unless the effective mode is `bypass`.
+4. **Defaults come from existing sources, a setting wins.** Absent a
+   setting for the target, the mode comes from the sources that exist
+   today: the declared approval class (`auto` gives `auto`, `always`
+   gives `human`, `on-mutate` gives `human` when the tool mutates), a
+   named policy, or a legacy per-site rule. A setting for the target,
+   found by the matching rules above, replaces that default. When no
+   source speaks, the host MUST use `human`: nothing is allowed by the
+   absence of a rule.
+5. **`bypass` is owner-only and recorded.** Only the owner of the host
+   (the operator, by a path no model can call) may set `bypass`. Every
+   call that proceeds because of it MUST be recorded: an `audit-event`
+   with action `approval:bypassed`, subject `{ kind: "target", ref:
+   <target> }`, no signature, because a bypass is not a human decision
+   on that call. A `bypass` setting does not reach what the harness never
+   asks about, and a host SHOULD refuse a harness-level `bypass` that
+   would exceed the ceiling it enforces for that session, treating the
+   target as `human`.
+6. **Never more permissive on failure.** No failure (a channel down, an
+   unreadable setting, an expired delay) turns `human` into `auto` or
+   `bypass`. An unreadable or invalid setting resolves to `human`.
+7. **Observability.** A host SHOULD offer a read path that explains, for
+   a target, which setting or default produced its mode and, for a
+   harness target, whether `human` is enforceable for the running
+   session.
+
+Writing or changing a setting is an operator act. A host MUST NOT expose
+any tool a model can call that creates or changes a setting, and SHOULD
+append an `audit-event` for each change.
+
+### Notification settings are declarative and the host's
+
+Which channels are told about a request, how urgently, for how long, and
+what happens when nobody could be told, are settings of the host, not
+choices of the agent.
+
+A **notification setting** is keyed by a pattern of the grammar above and
+MAY set:
+
+| Field | Meaning |
+|---|---|
+| `channels` | The route entries to try, in order. Only meaningful when the mode is `human`; a host MUST refuse a setting that carries `channels` for a target whose mode is `auto` or `bypass`, rather than ignore it silently. |
+| `urgency` | `now`, `normal` or `digest`, with the meaning of [AIP-80](/docs/aip-80). |
+| `ttl` | How long the request may stay `pending`; it becomes the request's `expiresAt`. |
+| `onUndelivered` | `wait` (default) or `deny`: what to do when no adapter acknowledged the announcement after the floor of [AIP-80](/docs/aip-80). |
+
+Rules:
+
+- Lookup uses the same patterns and the same precedence as modes: the
+  exact target, the declared action, the longest prefix, the owner's
+  default for the app, then the global default. Each field resolves
+  separately on that ladder. With no setting for `channels`, the host
+  announces through the route it has for the owner, and if it has none,
+  on the one surface that always exists for decisions.
+- `channels` here are announcing routes (AIP-80). They are not the
+  AIP-7 `channels` of the request, which stay the declared decision
+  channels (see §Channels decide, they never announce of the reach
+  amendment). A setting never widens the decision channels.
+- **The agent never chooses.** A model-callable producer (for example a
+  tool by which an agent creates a request) MUST NOT be able to select a
+  channel, silence the announcement, or raise urgency. It MAY lower the
+  urgency to `digest`. A producer that is host code or an operator
+  call MAY set these fields.
+- A setting that names an unknown route entry falls back to the one
+  always-available surface and is reported when loaded. It never falls
+  back to "no control".
+- `deny` for `onUndelivered` refuses the call after the floor; `wait`
+  keeps the request `pending`, visible, and subject to its expiry. A
+  non-delivery is recorded as AIP-80 requires and never silent.
+- Quiet hours of the host's re-presentation ([AIP-81](/docs/aip-81)) keep their own
+  meaning: they delay reminders, not the first announcement of a
+  blocking request.
+
+### One answer unblocks everywhere, once
+
+A request can be announced on several surfaces and answered on any
+declared channel. These rules make the first valid answer the only one.
+
+- **Single winner.** The transition out of `pending` is atomic. A second
+  answer, from any channel, is refused as `approval_not_pending` and
+  changes nothing. This is the existing state machine; the point stated
+  here is that it holds across channels and across announcements.
+- **Idempotence.** Re-delivering the same answer (a retried webhook, a
+  double tap) after the first MUST give the same refusal and no second
+  effect, including no second signature.
+- **Race.** Two answers that arrive together, one `approve` and one
+  `deny`, produce exactly one decision. Which one wins is whichever
+  the host's atomic step orders first, and the loser sees the state that
+  won.
+- **Payload fingerprint.** The decision binds to `payloadHash`. Anything
+  applied after the answer (resuming a harness, consuming for an app
+  tool) is applied to the payload that was hashed, and the host recomputes
+  the hash where it re-checks.
+- **Expiry.** A request past `expiresAt` cannot be decided, and an
+  approve is not applied after it (see Lifecycle above).
+- **Closing what was announced.** On any outcome (`approved`, `denied`,
+  `expired`, `cancelled`) the host closes every announcement it made, per
+  [AIP-80](/docs/aip-80) `close`, so a stale card does not look
+  actionable. A card the host could not close stays refused if used.
+- **One subject, one announcement.** When a held permission and its
+  linked approval both exist, the host announces the subject once. A
+  surface that was shown the permission under its older identifier MUST
+  still be able to answer it, and the answer goes to the one judge.
+
+### Delegated answers are not decisions
+
+An orchestrating agent that supervises a session sometimes answers that
+session's held permission on a human's behalf. This amendment keeps that
+useful and keeps it out of the approval engine:
+
+- A **delegated answer** is a reply given by a model-callable path, to
+  the harness, for a permission within the answering session's declared
+  scope (for example the sub-tree of sessions it supervises). It is
+  allowed only for a host that has declared the delegation and only in
+  that scope. Without a declared delegation, a model-callable path MUST
+  refuse to answer a held permission.
+- A delegated answer is **not signed** and is **not a human decision**.
+  It never moves an approval request out of `pending` toward `approved`
+  or `denied` and never signs anything. It is an instruction to the
+  harness, taken under the host's own authority.
+- When a linked request exists, the host cancels it with reason
+  `delegated` (`pending -> cancelled`, no signature), and the
+  `approval:cancelled` audit event names the delegating session in
+  `input`. What happened remains reconstructible from the chain: a
+  verifier finds a cancellation, never a signature.
+- No model-callable path may decide a request of the engine. The five
+  verbs of §Agents never decide are unchanged: a delegated answer is not
+  a sixth one, because it does not touch the request except to cancel
+  it, and cancel only moves away from authorization.
+- Because the delegate is an agent, a delegated answer never satisfies a
+  rule that requires a human: not for a request whose mode is `human`
+  under a setting that forbids delegation, not for a payload a setting
+  marks as owner-only.
+
+### Backward compatibility of this amendment
+
+Everything above is optional: a `target` field, new cancel reasons, new
+audit action names (`approval:bypassed`), and behaviours a host opts
+into. A request without `target` is handled as before. A host that keeps
+its held permissions and workflow steps outside the engine stays
+conforming to 1.1.0; it simply is not covered by the guarantees above.
+The reference implementation (`agentproto/ts`) has not shipped this
+amendment yet; the parts it plans to ship first are the target grammar
+and matching, the settings resolution, and the delegated answer.
+
 ## Rationale
 
 *To be authored. Defend: hash-chained append-only over signed snapshots,
@@ -1191,3 +1499,4 @@ Threats:
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
 | 1.1.0 | 2026-12-11 | Follow-up amendment: agent identity (AIP-46 operator label of a root session); approvals consumable by a later session of the same agent identity; expiry observable at the instant (eager emission SHOULD, consumers never rely on lazy expiry); cancel on a human's `drop`; audit actions named by other AIPs. |
+| 1.2.0 | 2026-12-13 | Approvable targets amendment (draft): identifier grammar and prefix matching for the things a human is asked to allow (app, action, imported, harness, workflow); held harness permissions and workflow approval steps as approvals; operator modes `auto`, `human`, `bypass` as a policy layer that never changes a declared approval class (AIP-39); declarative notification settings owned by the host, never chosen by an agent; one answer on any channel unblocks everywhere once; delegated answers are unsigned and not decisions. Additive. Not yet implemented. |
