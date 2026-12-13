@@ -121,11 +121,11 @@
         "signer": { "$ref": "#/$defs/signer" },
         "signerKind": {
           "enum": ["operator", "user", "counterparty", "agent", "external"],
-          "description": "What kind of principal signed. An approve that resolves an approval-request MUST carry 'user'."
+          "description": "What kind of principal signed. An approve that resolves an approval-request MUST carry 'user', except a delegated decision (approver 'agent' or 'any'), which carries 'agent' with signer.id 'agent:<operator>'."
         },
         "method": {
           "enum": ["typed_name", "agent_confirm", "click_through", "esign_external"],
-          "description": "How the signature was produced. An approve that resolves an approval-request MUST carry 'click_through'."
+          "description": "How the signature was produced. An approve that resolves an approval-request MUST carry 'click_through', except a delegated decision, which carries 'agent_confirm'."
         },
         "evidence": {
           "type": "object",
@@ -204,6 +204,11 @@
           "pattern": "^\\S+$",
           "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>). Display and routing metadata, NOT covered by payloadHash."
         },
+        "approver": {
+          "enum": ["human", "agent", "any"],
+          "default": "human",
+          "description": "Who may decide the request: only a human (default, and the meaning of a record without this field), only an agent holding a delegation declared in approvals.approvers, or either (first decision wins). Operator-set, NOT covered by payloadHash."
+        },
         "payloadHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
@@ -250,7 +255,13 @@
           "additionalProperties": false,
           "properties": {
             "decision": { "enum": ["approved", "denied"] },
-            "channel": { "$ref": "#/$defs/approvalChannel" },
+            "channel": {
+              "anyOf": [
+                { "$ref": "#/$defs/approvalChannel" },
+                { "const": "delegate" }
+              ],
+              "description": "The channel that decided. 'delegate' marks a decision by an agent through decideByDelegate; it is never a human channel and never listed in `channels`."
+            },
             "decidedAt": { "$ref": "#/$defs/isoDateTime" },
             "signaturePath": {
               "type": "string",
@@ -649,16 +660,24 @@
               "role": {
                 "type": "string",
                 "maxLength": 200,
-                "description": "Human-readable role name OR an AIP-9 ws://operators/<slug> ref. Resolved at evaluation time."
+                "description": "Human-readable role name OR an AIP-9 ws://operators/<slug> ref. Resolved at evaluation time. The literal 'agent' declares a delegated agent entry, which then requires `operator`."
+              },
+              "operator": {
+                "type": "string",
+                "pattern": "^ws://operators/[a-z][a-z0-9-]*$",
+                "description": "AIP-9 operator the entry designates. Required when role is 'agent': it is the identity the caller of a delegated decision must hold."
               },
               "canApprove": {
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9._-]*[a-z0-9]$"
+                  "anyOf": [
+                    { "pattern": "^[a-z][a-z0-9._-]*[a-z0-9]$" },
+                    { "pattern": "^\\S+$" }
+                  ]
                 },
                 "uniqueItems": true,
-                "description": "Approval classes this approver is authorized for."
+                "description": "Approval classes this approver is authorized for and, for an agent entry, the target identifiers or patterns (app:crm/*, action:mail:send) it may decide."
               },
               "quorum": {
                 "type": "string",

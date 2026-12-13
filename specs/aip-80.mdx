@@ -10,8 +10,8 @@ requires: [1, 7]
 discussions-to: https://github.com/agentproto/agentproto/discussions
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 layer: host
-version: 1.2.0
-updated: 2026-12-13
+version: 1.3.0
+updated: 2026-12-14
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-13
 | Title | REACH (reach/v1): messages, asks, adapters, routes, and receipts for reaching the human |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Stable |
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: the approval requests whose transport and decision channels this AIP composes with) |
 | Composes with | [AIP-46](/docs/aip-46) (SESSION: the `session-input` subject), [AIP-53](/docs/aip-53) (APP: link tokens that open an approval page from an adapter), [AIP-58](/docs/aip-58) (RUN: the `run-input` subject), [AIP-76](/docs/aip-76) (EVENT: the observability an undelivered ask feeds), [AIP-77](/docs/aip-77) (MCP-GATEWAY: elicitation is one transport an adapter MAY front), [AIP-81](/docs/aip-81) (FOLLOW-UP: re-presents unanswered asks) |
@@ -392,6 +392,31 @@ the permission and the approval are one subject:
   the sense of this section: it is not carried by an adapter, does not go
   through a judge, and decides nothing (AIP-7, delegated answers).
 
+### Who is announced: approvals by humans and by agents (2026-12-14 note, draft)
+
+> **AIP-80 note** (2026-12-14, version 1.3.0), serving the
+> [AIP-7](/docs/aip-7) agent approval amendment. It adds no field and no
+> refusal.
+
+An AIP-7 approval request declares who may decide it (`approver`: `human`,
+`agent` or `any`; absent means `human`). Reaching a human by a messaging
+adapter follows from that:
+
+- A host announces an approval by an adapter only when its `approver`
+  includes a human: `human` or `any`. A request whose `approver` is
+  `agent` is **not** announced on any adapter: messaging is how a host
+  reaches its human, and no human is asked.
+- A request whose `approver` is `agent` or `any` is handed to the
+  delegated session instead, by the host's own inbox. That hand-over is
+  not a message of this AIP: it has no route, receipt or floor, and it
+  decides nothing.
+- For `any`, the first decision wins (AIP-7). The host closes the
+  announcement on the decision, as for any outcome, whether a human or a
+  delegated agent decided.
+- No adapter answer decides an `agent` request, and no failure turns an
+  `agent` request into an announcement. If no delegated session is
+  reachable, the request stays `pending` until it expires.
+
 ### Re-presentation, subject registry, option labels, reserved options (2026-12-11 amendment)
 
 > **AIP-80 amendment** (2026-12-11, version 1.1.0). *Normative
@@ -667,3 +692,4 @@ named refusals).
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
 | 1.1.0 | 2026-12-11 | Amendment for [AIP-81](/docs/aip-81): re-presentation of an ask (`ordinal`, `close` by ordinal with outcome `superseded`), the subject registry, reserved option ids `snooze:<id>` and `drop` scoped to kinds that support them. Implemented in the reference. Draft parts, not yet implemented: the `run-input` and `session-input` kinds and option `labels`. Additive. |
 | 1.2.0 | 2026-12-13 | Note for the [AIP-7](/docs/aip-7) approvable targets amendment: a held permission represented as an approval is one subject announced once, `permission:<id>` kept as an answer alias, settings by target are the host's. No new field. Additive. |
+| 1.3.0 | 2026-12-14 | Note for the [AIP-7](/docs/aip-7) agent approval amendment: a messaging announcement of an approval is sent only when its `approver` includes a human (`human`, `any`); an `agent` request is handed to the delegated session by the host's own inbox and is not announced. No new field. Additive. |
