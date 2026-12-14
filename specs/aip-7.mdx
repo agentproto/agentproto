@@ -1404,9 +1404,15 @@ An approval request, and the setting that opens it, carries an OPTIONAL
 
 | Value | Who may decide |
 |---|---|
-| `human` | Only a human, on a declared human channel. This is the default. |
-| `agent` | An agent holding a declared delegation (below). It is handed to the delegated session and is not announced by messaging ([AIP-80](/docs/aip-80)). The owner, or a human on the host's list of deciders, can still decide it on an authenticated human channel (an operator route, a session chat). The first decision wins. |
-| `any` | A human on a declared channel, or an agent holding a declared delegation. It is announced to humans and handed to the delegated session. The first decision wins. |
+| `human` | Only a `user://` principal (a human), on a declared human channel. This is the default. |
+| `agent` | Only an `operator://` principal (an agent) holding a delegation (below). It is handed to the delegated session and is not announced by messaging ([AIP-80](/docs/aip-80)). The owner, or a human on the host's list of deciders, can still decide it on an authenticated human channel (an operator route, a session chat). The first decision wins. |
+| `any` | Either kind of principal: a human on a declared channel, or an agent holding a delegation. It is announced to humans and handed to the delegated session. The first decision wins. |
+
+`approver` is not a second circuit. Every decision is taken by one
+[AIP-23](/docs/aip-23) identity, a `user://<id>` for a human or an
+`operator://<ref>` for an agent, and `approver` is a constraint on the
+**type** of principal the request admits: `human` admits `user://` only,
+`agent` admits `operator://` only, `any` admits both.
 
 Rules:
 
@@ -1467,7 +1473,7 @@ There is no approver registry of this AIP. A delegation is an
 | Element | Value |
 |---|---|
 | Action | `approval:decide`. A host that implements this amendment declares it as an [AIP-39](/docs/aip-39) action. |
-| Principal | `operator://<ref>`, an [AIP-23](/docs/aip-23) identity reference to the [AIP-9](/docs/aip-9) operator that may decide. |
+| Principal | One [AIP-23](/docs/aip-23) identity, of any admissible type (§Admissible identities): `operator://<ref>` for an [AIP-9](/docs/aip-9) operator (an agent), `user://<id>` for a human. The grant does not care which; `approver` decides which types a request admits. |
 | Scope | The approvable targets the grant covers (§Approvable targets), as exact targets or prefixes ending in a single `*` (`app:crm/*`, `action:mail:send`). A scope of `*` alone is invalid and covers nothing. |
 
 ```yaml
@@ -1475,6 +1481,9 @@ There is no approver registry of this AIP. A delegation is an
   actions:
     - { action: "approval:decide", scope: "app:crm/*" }
     - { action: "approval:decide", scope: "action:mail:send" }
+- principal: "user://owner"
+  actions:
+    - { action: "approval:decide", scope: "workflow:review/*" }
 ```
 
 Rules:
@@ -1506,6 +1515,41 @@ Rules:
    the AIP-38 delegation ceiling of nested principals. A delegation can only
    allow `approval:decide` for the targets it names; it never widens a mode
    or an `approver`.
+
+### Admissible identities
+
+Only an identity **attested by the host** can hold or exercise
+`approval:decide`:
+
+- `operator://<ref>` of a session the host launched, resolved from the
+  operator reference set at launch (§Identity of a delegate);
+- `user://<id>` that comes from an authenticated human channel of the host
+  (an authenticated messaging identity on the list of deciders, a web link
+  credential, the owner of the host). The host derives it from the channel;
+  the caller never declares it.
+
+A human on the host's list of deciders decides a request that admits
+`user://` without an explicit grant: that is the default rule, and it reads
+as an implicit grant of `approval:decide` to the `user://` identities of
+that list. An explicit grant for a human can be added without changing
+anything else. The owner's hand over an `agent` or `any` request (rule 5
+above) is this same rule.
+
+A host MUST refuse, with `not_delegated` and the reason, each of these:
+
+- **a shared, unverified identity.** For example an identity of a harness
+  or a host that many callers share and nothing verifies. It names no one,
+  so a grant to it would reach every caller that can present it;
+- **a session identifier that is only declared**, in a request, a header or
+  a configuration entry, and not proven by the session credential
+  ([AIP-23](/docs/aip-23) §Session principals);
+- **a `session-label://` reference**, because a label names a set of
+  sessions and is assigned by a path a tool can reach;
+- **any class or wildcard principal**: a group, a prefix, `*`, or "every
+  session of this harness". A grant of `approval:decide` names one identity.
+
+A refusal states which of these applied, and does not reveal what grants
+exist.
 
 ### Identity of a delegate
 
@@ -1542,8 +1586,8 @@ the following hold, checked in this order:
 
 1. The request is `pending` (and not past `expiresAt`).
 2. Its `approver` is `agent` or `any`. Absent means `human`: refused.
-3. The `caller`, as `operator://<ref>`, holds an unexpired, unrevoked
-   AIP-38 grant of `approval:decide` whose scope covers the request's
+3. The `caller` is an admissible identity (§Admissible identities), as
+   `operator://<ref>`, and holds an unexpired, unrevoked AIP-38 grant of `approval:decide` whose scope covers the request's
    `target`.
 
 Otherwise the host refuses and decides nothing. Refusals use these stable
@@ -1553,7 +1597,7 @@ codes:
 |---|---|
 | `not_pending` | The request is not `pending`: already decided, expired, cancelled or consumed (including a race lost to another decision). |
 | `human_only` | The request's `approver` is `human`, or absent. |
-| `not_delegated` | The caller holds no grant of `approval:decide` that covers the request's target (none, expired, revoked, out of scope), or the request has no `target`. |
+| `not_delegated` | The caller is not an admissible identity, or holds no grant of `approval:decide` that covers the request's target (none, expired, revoked, out of scope), or the request has no `target`. |
 
 A host SHOULD NOT reveal through a refusal anything about the grants
 beyond the code. The check on the `approver` precedes the check on the
@@ -1572,13 +1616,13 @@ A delegated decision is never recorded as a human's:
 - An approve produces a `signature` over the payload artifact with
   `documentHash` equal to `payloadHash`, `decision: "approve"`,
   `signerKind: "agent"`, `method: "agent_confirm"`, and `signer.id` equal to
-  `agent:<operator>`, where `<operator>` is the operator reference of the
-  caller. Its `evidence` has `kind: "agent_confirm"`. It carries no
+  `agent:<slug>`, where `<slug>` is an injective slug of the caller's
+  operator reference (two operators never share one). Its `evidence` has `kind: "agent_confirm"`. It carries no
   `ipAddress`, no `userAgent` and no `signedUrlToken`: it was not a click.
 - A deny appends the `audit-event` `approval.denied` with no signature, as
   for a human deny.
 - Every delegated decision's audit event has `actor` with
-  `id: "agent:<operator>"` and an `actorKind` of `agent`, and its `input`
+  `id: "agent:<slug>"` and an `actorKind` of `agent`, and its `input`
   names the `approvalId`, the `verdict`, the matched grant and
   the `channel` `delegate`. Human decisions record `actorKind: "user"`, or
   leave it out as before.
@@ -1586,8 +1630,15 @@ A delegated decision is never recorded as a human's:
   human channel: it is never listed in `channels`, no human surface offers
   it, and a decision claiming it from a human surface MUST be refused.
 - A host that keeps a registry of approvals for an app MAY record the
-  decider as `delegated:<operator>`, so that a reader of that registry never
+  decider as `delegated:<slug>`, so that a reader of that registry never
   confuses an agent's decision with a human one.
+
+**The signer names the real identity.** A human decision is signed
+`user:<id>`, with the id of the authenticated human, and an agent decision
+`agent:<slug>`. A host MUST NOT sign for a human with a placeholder shared
+by every human of the host (a fixed signer such as `user:local` stays
+allowed only on a host that has one human, as §Binding already says), and
+MUST NOT sign an agent's decision as a human's.
 
 A verifier walking the chain finds, for each approved request, a signature
 over exactly `payloadHash`, and tells from `signerKind` and the `actor`
@@ -1622,7 +1673,7 @@ Two agent-side gestures now exist, and they do not mix:
 | | Delegated answer (2026-12-13) | Delegated decision (this amendment) |
 |---|---|---|
 | For | A held permission of a harness, in the answering session's scope | A request whose `approver` is `agent` or `any` |
-| Signed | No | Yes, `agent:<operator>` |
+| Signed | No | Yes, `agent:<slug>` |
 | Moves the request | Cancels it, reason `delegated` | `pending` to `approved` or `denied` |
 | Needs | A declared delegation of scope | An `approval:decide` grant for `operator://<ref>` covering the target |
 | A human can still decide | n/a | Yes, on an authenticated human channel; the first decision wins |
@@ -1786,9 +1837,21 @@ Threats:
   AIP-82 mandate, expiring and revocable, covers the target. Mitigation: refusal codes (`human_only`,
   `not_delegated`, `not_pending`), a grant no model-callable tool can
   write, and a signature and audit actor that name the agent
-  (`signerKind: agent`, `agent:<operator>`), so a delegated approve is never
+  (`signerKind: agent`, `agent:<slug>`), so a delegated approve is never
   read as a human's. Residual: an operator that grants a broad `approval:decide` scope
   to an agent accepts that agent's judgement for those targets.
+- **What the signature proves today (non-normative, future work below).**
+  In the reference implementation the signature of a decision is an HMAC
+  computed with a secret held by the host's daemon, and the audit log is
+  chained by hashes. The daemon attests who decided, from the channel or
+  the launch of the session. There is no key per identity, and a third party
+  cannot verify a signature without the daemon's secret, so a verifier
+  outside the host trusts the daemon, not the signer. This section does not
+  require more of an implementation. Future work, not a requirement of this
+  amendment: an asymmetric signature by the daemon, so that a third party
+  verifies with a public key, then, optionally, keys per human (for example
+  a passkey) and per operator, so that a signature proves the identity and
+  not only the daemon's word.
 - **Approving one payload and executing another**: mitigated by pinning the
   payload with `payloadHash` and re-hashing at consume time
   (`payload_mismatch`). The `preview` is display-only and is not covered by
@@ -1812,4 +1875,4 @@ Threats:
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
 | 1.1.0 | 2026-12-11 | Follow-up amendment: agent identity (AIP-46 operator label of a root session); approvals consumable by a later session of the same agent identity; expiry observable at the instant (eager emission SHOULD, consumers never rely on lazy expiry); cancel on a human's `drop`; audit actions named by other AIPs. |
 | 1.2.0 | 2026-12-13 | Approvable targets amendment (draft): identifier grammar and prefix matching for the things a human is asked to allow (app, action, imported, harness, workflow); held harness permissions and workflow approval steps as approvals; operator modes `auto`, `human`, `bypass` as a policy layer that never changes a declared approval class (AIP-39); declarative notification settings owned by the host, never chosen by an agent; one answer on any channel unblocks everywhere once; delegated answers are unsigned and not decisions. Additive. Not yet implemented. |
-| 1.3.0 | 2026-12-14 | Agent approval amendment (draft): an agent decides only what the operator declared approvable by an agent (`approver: human \| agent \| any`, `human` by default and for every earlier record), under its own AIP-9 operator identity fixed at launch, by a delegation that is an AIP-38 grant of `approval:decide` to `operator://<ref>`, scoped to bounded targets, issued and revoked like an AIP-82 mandate (the operator label of AIP-46 does not count); modes `auto`, `approve`, `bypass` with `human` kept as a read alias; `decideByDelegate` with refusal codes `not_delegated`, `human_only`, `not_pending`; signature `signerKind: agent` and `agent:<operator>`; `consume` accepts a delegated decision; the delegated answer of 1.2.0 is unchanged for `approver: human`. Replaces "Agents never decide" with a narrower rule. Additive. Not yet implemented. |
+| 1.3.0 | 2026-12-14 | Agent approval amendment (draft): an agent decides only what the operator declared approvable by an agent (`approver: human \| agent \| any`, `human` by default and for every earlier record), under its own AIP-9 operator identity fixed at launch, by a delegation that is an AIP-38 grant of `approval:decide` to `operator://<ref>`, scoped to bounded targets, issued and revoked like an AIP-82 mandate (the operator label of AIP-46 does not count); modes `auto`, `approve`, `bypass` with `human` kept as a read alias; `decideByDelegate` with refusal codes `not_delegated`, `human_only`, `not_pending`; signature `signerKind: agent` and `agent:<slug>`, human signer `user:<id>`; a single principal model (`user://` or `operator://`, only identities attested by the host admissible, `approver` constraining the type); `consume` accepts a delegated decision; the delegated answer of 1.2.0 is unchanged for `approver: human`. Replaces "Agents never decide" with a narrower rule. Additive. Not yet implemented. |
