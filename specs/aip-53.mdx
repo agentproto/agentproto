@@ -11,8 +11,8 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.0.0
-updated: 2026-12-11
+version: 1.1.0
+updated: 2026-12-15
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -239,7 +239,36 @@ interface AppDataDefinition {
   config?:     { example: string; file: string } // example tracked in the code dir, real file in the data dir
   seed?:       string                          // code-dir folder copied at first initialization
   enforce?:    "warn" | "strict"               // dictionary enforcement, default "warn"
+  types?:      AppDeclaredType[]               // record types the app publishes for other consumers
+  binds?:      AppDataBind[]                   // named storage connections resolved by the host
 }
+
+/**
+ * One record type the app exposes outside itself (another consumer, a UI, an
+ * explicitly granted tool). `name` is stable and unique within the app;
+ * `schema` is a relative path into the bundle carrying a JSON Schema that
+ * describes the record. Types nobody exchanges stay undeclared: the app's
+ * migrations remain the only place its full table shape lives.
+ */
+interface AppDeclaredType {
+  name:    string                             // kebab-case, unique within the app
+  version: number                             // positive integer; a breaking change = a new version
+  schema:  string                             // relative path of a JSON Schema file in the bundle
+}
+
+/**
+ * One named storage requirement resolved by the host. See
+ * [Declared types and named binds](#declared-types-and-named-binds-datatypes-databinds).
+ */
+type AppDataBind =
+  | { name: string; kind: "files"; scope?: "process" | "host" }
+  | ({ name: string } & (
+    | { kind: "sqlite"; scope?: "process" | "host" }
+    | { kind: "postgres"; scope?: "process" | "host" | "network" }
+  ) & (
+    | { schema: true; migrations: string }
+    | { schema: false }
+  ))
 
 /**
  * One long-running process the host starts with the app (see
@@ -343,7 +372,7 @@ empty `agents` array.
 the `app_data_*` plane (see [The app data
 plane](#the-app-data-plane-app_data_)): `dir` names the app's legacy
 data location inside its code dir and MUST be non-empty when present;
-`dictionary`, `config`, `seed` and `enforce` are OPTIONAL with the
+`dictionary`, `config`, `seed`, `enforce`, `types` and `binds` are OPTIONAL with the
 defaults the data-plane section gives. No field of `data` places data:
 where the data dir lives is the host's data plan, never the bundle's
 choice. `category` is a freeform, non-empty-when-present coarse grouping
@@ -2759,6 +2788,8 @@ plan](#the-data-plan-resolution-order)).
 | `config` | An object `{ example, file }`: `example` is the config example followed in the code dir (relative to the app dir); `file` is the real config file, an app-relative path resolved in the data dir. The example is what ships; the file is what the app reads at run time. |
 | `seed` | A folder in the code dir (relative to the app dir) whose content is copied into the data dir at first initialization — a starting corpus the app could not regenerate. |
 | `enforce` | How strictly writes are checked against the dictionary: `warn` (default) logs a write to an undeclared top-level entry; `strict` refuses it. Chosen per app. |
+| `types` | Published record schemas. See [Declared types and named binds](#declared-types-and-named-binds-datatypes-databinds). |
+| `binds` | Named storage requirements. See [Declared types and named binds](#declared-types-and-named-binds-datatypes-databinds). |
 
 `seed` and `config` are **host actions at first initialization** — the
 same moment the app marker is written. The seed folder is copied into
@@ -2813,6 +2844,72 @@ An `APP.md` that predates this amendment — no `data` block, a bare
 `data: { dir }`, or a `dir` alone — remains conforming and validates
 unchanged; a host reads its dictionary, when it needs one, at the
 default path.
+
+### Declared types and named binds (`data.types`, `data.binds`)
+
+Both lists are OPTIONAL. Each list MUST have unique kebab-case names.
+Types describe published records and binds describe storage requirements.
+Declaring either list does not grant access to data.
+
+**Types.** Each entry names a published record, carries a positive integer
+version, and references a JSON Schema file in the bundle. A breaking shape
+change MUST increment the version. The host MUST validate the schema and
+resolve its references from the bundle without fetching remote resources.
+Internal tables and indexes remain the responsibility of app migrations.
+
+**Binds.** Each entry names a compatible storage kind. SQLite and files
+are local to one host and cannot satisfy `network` scope. SQLite MUST NOT
+use a shared network filesystem. Postgres supports network scope.
+The default scope is `host`. SQL binds with `schema: true` MUST name a
+bundle-relative migrations directory. The app runs its own migrations.
+With `schema: false`, the app expects existing storage already shaped for
+its use. File binds declare neither schema nor migrations.
+
+**Resolution.** The host MUST validate bundle paths for containment and
+resolve each required bind before activation. A local bind resolves to a
+path under the resolved app data directory. Postgres resolves to an
+opaque connection reference selected by host policy. The host MAY
+resolve that reference to a DSN in the trusted service environment using
+the host secret mechanism. It MUST keep credentials out of the bundle,
+agent sessions, tool results and logs. A trusted tool handler MAY use a
+bind only when explicitly granted by host policy. UI and agent callers
+use the owning app's exposed tools and resources.
+
+The host MUST refuse activation with `BIND_MISSING` when a required mapping
+is absent, or `BIND_INCOMPATIBLE` when an assigned backend fails the
+declared requirements. Before changing an existing mapping, the host
+requires explicit reassociation or verified transfer. It MUST NOT silently
+initialize empty storage in place of existing data.
+
+An accounting app can publish `receipt` and `journal-entry` schemas
+linked by `receiptId`, with a SQLite bind for the records and a files
+bind for attachments. A routing service can publish `api-key` metadata and
+`usage-row` schemas linked by `keyId`, with a Postgres bind for the store.
+The public key metadata omits the raw key and its stored verifier.
+
+```yaml
+# Accounting app (APP.md excerpt)
+data:
+  types:
+    - { name: receipt, version: 1, schema: schemas/receipt.json }
+    - { name: journal-entry, version: 1, schema: schemas/journal-entry.json }
+  binds:
+    - { name: ledger, kind: sqlite, schema: true, migrations: migrations }
+    - { name: attachments, kind: files }
+```
+
+```yaml
+# Routing service (APP.md excerpt)
+data:
+  types:
+    - { name: api-key, version: 1, schema: schemas/api-key.json }
+    - { name: usage-row, version: 1, schema: schemas/usage-row.json }
+  binds:
+    - { name: store, kind: postgres, schema: true, migrations: migrations, scope: network }
+```
+
+Queries, host-run migrations, shared tables and an object storage
+interface are outside this amendment. `app_data_query` remains reserved.
 
 ### Relocation (`relocate`)
 
@@ -3457,3 +3554,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
+| 1.1.0 | 2026-12-15 | Added optional published record schemas and named storage requirements. |
