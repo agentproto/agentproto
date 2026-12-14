@@ -121,11 +121,11 @@
         "signer": { "$ref": "#/$defs/signer" },
         "signerKind": {
           "enum": ["operator", "user", "counterparty", "agent", "external"],
-          "description": "What kind of principal signed. An approve that resolves an approval-request MUST carry 'user'."
+          "description": "What kind of principal signed. An approve that resolves an approval-request MUST carry 'user', except a delegated decision (approver 'agent' or 'any'), which carries 'agent' with signer.id 'agent:<operator>'."
         },
         "method": {
           "enum": ["typed_name", "agent_confirm", "click_through", "esign_external"],
-          "description": "How the signature was produced. An approve that resolves an approval-request MUST carry 'click_through'."
+          "description": "How the signature was produced. An approve that resolves an approval-request MUST carry 'click_through', except a delegated decision, which carries 'agent_confirm'."
         },
         "evidence": {
           "type": "object",
@@ -204,6 +204,11 @@
           "pattern": "^\\S+$",
           "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>). Display and routing metadata, NOT covered by payloadHash."
         },
+        "approver": {
+          "enum": ["human", "agent", "any"],
+          "default": "human",
+          "description": "Who may decide the request: only a human (default, and the meaning of a record without this field), only an agent holding an AIP-38 grant of approval:decide, or either (first decision wins). Operator-set, NOT covered by payloadHash."
+        },
         "payloadHash": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
@@ -250,7 +255,13 @@
           "additionalProperties": false,
           "properties": {
             "decision": { "enum": ["approved", "denied"] },
-            "channel": { "$ref": "#/$defs/approvalChannel" },
+            "channel": {
+              "anyOf": [
+                { "$ref": "#/$defs/approvalChannel" },
+                { "const": "delegate" }
+              ],
+              "description": "The channel that decided. 'delegate' marks a decision by an agent through decideByDelegate; it is never a human channel and never listed in `channels`."
+            },
             "decidedAt": { "$ref": "#/$defs/isoDateTime" },
             "signaturePath": {
               "type": "string",

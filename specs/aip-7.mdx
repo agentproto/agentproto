@@ -6,13 +6,13 @@ status: Stable
 type: Core
 created: 2026-04-26
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 2, 46, 54]
+requires: [1, 2, 23, 38, 46, 54]
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.2.0
-updated: 2026-12-13
+version: 1.3.0
+updated: 2026-12-14
 ---
 
 | Field | Value |
@@ -20,12 +20,12 @@ updated: 2026-12-13
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Type | Core |
 | Domain | governance.sh |
-| Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54) |
+| Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54), [AIP-23](/docs/aip-23) (identity references: the `operator://` principal of a delegation), [AIP-38](/docs/aip-38) (grants: how a delegation is held and evaluated) |
 | Doctypes | `signature` (approval event), `audit-event` (append-only log line), `policy` (declarative rule), `approval-request` (pending human decision), `governance.workspace/v1` (manifest + view) |
-| Composes with | [AIP-3](/docs/aip-3) (skills), [AIP-6](/docs/aip-6) (companies), [AIP-9](/docs/aip-9) (operators), [AIP-10](/docs/aip-10) (knowledge), [AIP-13](/docs/aip-13) (work) |
+| Composes with | [AIP-3](/docs/aip-3) (skills), [AIP-6](/docs/aip-6) (companies), [AIP-9](/docs/aip-9) (operators), [AIP-10](/docs/aip-10) (knowledge), [AIP-13](/docs/aip-13) (work), [AIP-82](/docs/aip-82) (mandates: how a delegation is issued and revoked) |
 | Reference Impl | [`packages/governance/core`](https://github.com/agentproto/ts/tree/main/packages/governance/core) |
 
 ## Abstract
@@ -482,7 +482,9 @@ An approve MUST produce a `signature` (see the `signature` doctype) with:
   approve whose `documentHash` differs from `payloadHash`.
 - `decision: "approve"`, `signerKind: "user"`, and `method: "click_through"`.
   The signer is the deciding human. A `signerKind` of `agent` is never valid
-  for an approval request.
+  for a decision on a request whose `approver` is `human`. The one place it
+  is valid is the delegated decision of the 2026-12-14 amendment, which has
+  its own signature shape.
 - `evidence` with `kind: "click_through"`, the deciding client's
   `ipAddress` and `userAgent` as observed by the host, and a
   `signedUrlToken` that is unique to this decision. For a card decision
@@ -509,6 +511,12 @@ does not say who may trigger one. For approval requests it does:
 
 > A decision MUST come from a **declared human channel**, and MUST NOT be
 > reachable through any tool a model can call.
+
+This rule governs every request whose `approver` is `human` (the default,
+and the value of every record written before the 2026-12-14 amendment). A
+request declared approvable by an agent follows the delegated path of
+§The 2026-12-14 agent approval amendment instead; no tool a model can call
+ever decides a request whose `approver` is `human`.
 
 A channel is a closed mechanism that the host itself gates. Each request
 lists, in `channels`, the channels allowed to decide it; a decision arriving
@@ -556,16 +564,36 @@ host application.
   any registered tool by name. On a shared surface such a model reads its
   own approval's card, extracts the ticket, and decides for itself.
 
-### Agents never decide
+### Agents never decide, except by declared delegation
 
-Every model-callable tool a host ships for approval requests MUST be limited
-to four operations: create a request, read one, wait for one to leave
-`pending`, and consume an approved one once. None of them may move a request
-out of `pending`. In particular, the host MUST NOT mount the governance
-engine's own signing and audit tools (for example `sign_artifact`,
-`request_signatures`, `record_audit_event`) on any surface a session can
-reach. The host calls the equivalent functions directly from inside the code
-path that handles a human decision, never as a tool.
+An agent decides only what the host declared approvable by an agent, under
+its own identity, and only by a delegation the operator declared. A
+model-callable tool MUST NOT move a request out of `pending` unless all of
+the following hold. Anything else is refused:
+
+1. The request declares that an agent may approve it: its `approver` is
+   `agent` or `any` (§The 2026-12-14 agent approval amendment). A request
+   whose `approver` is `human`, or that carries no `approver`, is never
+   decided by a model-callable tool.
+2. The caller acts under its **own identity**, the
+   [AIP-9](/docs/aip-9) operator reference the host fixed when it launched
+   the session. A session cannot change that reference, and neither can any
+   tool a model can call.
+3. The caller holds a **delegation**: an [AIP-38](/docs/aip-38) grant of
+   the action `approval:decide`, given to its `operator://` principal
+   and scoped to targets that cover the request's target (§The
+   2026-12-14 agent approval amendment).
+
+Every model-callable tool a host ships for approval requests is otherwise
+limited to four operations: create a request, read one, wait for one to leave
+`pending`, and consume an approved one once. The one added operation, the
+delegated decision, is the only act that may satisfy the three conditions
+above, and a host exposes it only in the tool profiles that name it. In
+particular, the host MUST NOT mount the governance engine's own signing and
+audit tools (for example `sign_artifact`, `request_signatures`,
+`record_audit_event`) on any surface a session can reach. The host calls the
+equivalent functions directly from inside the code path that handles a
+decision, never as a tool.
 
 Tool results for these operations MUST NOT contain card tickets, bearer
 credentials, or any other secret that would let a caller decide.
@@ -741,7 +769,9 @@ and the actor-proof rules of the reach amendment.
 
 #### Five verbs
 
-Only five operations are model-callable:
+Five operations are model-callable on every host that implements approval
+requests. A sixth, the delegated decision, is model-callable only in a tool
+profile that exposes it (§The 2026-12-14 agent approval amendment):
 
 | Tool | Operation |
 |---|---|
@@ -751,7 +781,7 @@ Only five operations are model-callable:
 | `approval_consume` | Atomically consume an `approved` request once, after re-hashing the supplied payload and checking the requester. |
 | `approval_cancel` | Cancel a `pending` request the caller itself created, optionally naming its replacement as `supersedeBy` (the reach amendment's `pending -> cancelled`). |
 
-None of these verbs may move a request toward authorization: only
+None of these five verbs may move a request toward authorization: only
 `approval_cancel` leaves `pending`, and only toward `cancelled`. A wait that
 returns `pending` means the timeout elapsed, not that the request was
 decided. The card decide action is not one of these verbs: it is app-only,
@@ -1327,14 +1357,19 @@ useful and keeps it out of the approval engine:
   `approval:cancelled` audit event names the delegating session in
   `input`. What happened remains reconstructible from the chain: a
   verifier finds a cancellation, never a signature.
-- No model-callable path may decide a request of the engine. The five
-  verbs of §Agents never decide are unchanged: a delegated answer is not
-  a sixth one, because it does not touch the request except to cancel
-  it, and cancel only moves away from authorization.
+- No model-callable path may decide a request of the engine except the
+  delegated decision of the 2026-12-14 amendment, and only for a request
+  whose `approver` is `agent` or `any`. A delegated answer is not that
+  decision: it does not touch the request except to cancel it, and cancel
+  only moves away from authorization.
 - Because the delegate is an agent, a delegated answer never satisfies a
-  rule that requires a human: not for a request whose mode is `human`
-  under a setting that forbids delegation, not for a payload a setting
-  marks as owner-only.
+  rule that requires a human: not for a request whose mode is `approve`
+  with `approver: human` under a setting that forbids delegation, not for a
+  payload a setting marks as owner-only.
+- This section is unchanged for `approver: human`. For a request that an
+  agent may approve, the 2026-12-14 amendment gives the delegate a real,
+  signed decision instead (§How the delegated answer and the delegated
+  decision fit together).
 
 ### Backward compatibility of this amendment
 
@@ -1346,6 +1381,322 @@ conforming to 1.1.0; it simply is not covered by the guarantees above.
 The reference implementation (`agentproto/ts`) has not shipped this
 amendment yet; the parts it plans to ship first are the target grammar
 and matching, the settings resolution, and the delegated answer.
+
+## The 2026-12-14 agent approval amendment (draft)
+
+This amendment (version 1.3.0) lets an operator declare that some approvals
+may be decided by an agent instead of a human, and gives that agent a real
+decision path: signed under its own identity, audited as an agent's, and
+accepted by `consume`. It replaces the blanket "agents never decide" rule
+with the narrower rule of §Agents never decide, except by declared
+delegation, and changes nothing for a request that only a human may decide.
+It is additive: a host that does not implement it keeps every request
+`human` and behaves as under 1.2.0.
+
+*Normative identifiers (field names, literals, codes) are English and
+final. Examples use neutral targets (`app:crm/send_mail`,
+`action:mail:send`, `workflow:review/publish`).*
+
+### The `approver` field
+
+An approval request, and the setting that opens it, carries an OPTIONAL
+`approver`:
+
+| Value | Who may decide |
+|---|---|
+| `human` | Only a `user://` principal (a human), on a declared human channel. This is the default. |
+| `agent` | Only an `operator://` principal (an agent) holding a delegation (below). It is handed to the delegated session and is not announced by messaging ([AIP-80](/docs/aip-80)). The owner, or a human on the host's list of deciders, can still decide it on an authenticated human channel (an operator route, a session chat). The first decision wins. |
+| `any` | Either kind of principal: a human on a declared channel, or an agent holding a delegation. It is announced to humans and handed to the delegated session. The first decision wins. |
+
+`approver` is not a second circuit. Every decision is taken by one
+[AIP-23](/docs/aip-23) identity, a `user://<id>` for a human or an
+`operator://<ref>` for an agent, and `approver` is a constraint on the
+**type** of principal the request admits: `human` admits `user://` only,
+`agent` admits `operator://` only, `any` admits both.
+
+Rules:
+
+1. **Absent means `human`.** A request without `approver`, including every
+   record written before this amendment, is a `human` request. A host MUST
+   NOT infer `agent` or `any` from anything else.
+2. **Recorded on the request.** The host copies the effective `approver`
+   onto the request when it opens it. Like `target`, it is routing and
+   policy metadata: it is not covered by `payloadHash`, and the requester
+   cannot choose it. It comes from the operator's setting for the target.
+3. **Operator-owned.** `approver` is set by the operator, by a path no model
+   can call, exactly as the modes of §Modes are. A host MUST NOT expose a
+   tool a model can call that creates or changes it.
+4. **Only on `approve`.** `approver` is meaningful only for the mode
+   `approve`. A setting that pairs it with `auto` or `bypass` is invalid and
+   the host MUST refuse it. An unreadable or invalid value resolves to
+   `human`.
+5. **`agent`, `any` and atomicity.** The engine decides atomically (see
+   §Race). For `agent` and `any`, when a human and an agent answer
+   together, exactly one decision is recorded and the other caller sees the
+   state that won, with `not_pending` for an agent. A human on an
+   authenticated human channel can always decide an `agent` or `any`
+   request: delegating to an agent never removes the owner's hand. For
+   `agent` that channel is not announced by messaging; the human reaches
+   the request through the surfaces they already use, and the decision
+   follows every rule of §Human channels.
+6. **No fallback to a looser mode.** When no delegate is reachable, an
+   `agent` request stays `pending`, still decidable by an authenticated
+   human, until it expires. It is not announced by messaging because of
+   that. An `any` request stays open to humans. Nothing becomes `auto`,
+   `bypass`, or a different `approver`.
+
+### Modes: `auto`, `approve`, `bypass`
+
+§Modes: `auto`, `human`, `bypass` names the second mode `human`, which
+conflated "an approval is required" with "a human gives it". This amendment
+separates the two:
+
+| Mode | Effect |
+|---|---|
+| `auto` | Unchanged. |
+| `approve` | The host opens an approval request and the call waits for a decision by the `approver` the setting names (`human` by default). |
+| `bypass` | Unchanged. It stays the owner's alone and is never delegated. |
+
+`human` remains a valid spelling, accepted on read only, as an alias of
+`approve` with `approver: human`. A host that writes settings writes
+`approve`. Everywhere §Modes says `human`, read `approve`: rule 3 (an `ask`
+verdict forces `approve`), rule 4 (the default when no source speaks is
+`approve` with `approver: human`), and rule 6 (a failure resolves to
+`approve` with `approver: human`). An explicit `deny` and the `bypass` rules
+are untouched, and a delegation never widens a mode.
+
+### A delegation is an AIP-38 grant
+
+There is no approver registry of this AIP. A delegation is an
+[AIP-38](/docs/aip-38) grant, evaluated by AIP-38 as any grant is:
+
+| Element | Value |
+|---|---|
+| Action | `approval:decide`. A host that implements this amendment declares it as an [AIP-39](/docs/aip-39) action. |
+| Principal | One [AIP-23](/docs/aip-23) identity, of any admissible type (§Admissible identities): `operator://<ref>` for an [AIP-9](/docs/aip-9) operator (an agent), `user://<id>` for a human. The grant does not care which; `approver` decides which types a request admits. |
+| Scope | The approvable targets the grant covers (§Approvable targets), as exact targets or prefixes ending in a single `*` (`app:crm/*`, `action:mail:send`). A scope of `*` alone is invalid and covers nothing. |
+
+```yaml
+- principal: "operator://crm-reviewer"
+  actions:
+    - { action: "approval:decide", scope: "app:crm/*" }
+    - { action: "approval:decide", scope: "action:mail:send" }
+- principal: "user://owner"
+  actions:
+    - { action: "approval:decide", scope: "workflow:review/*" }
+```
+
+Rules:
+
+1. **Bounded.** A scope MUST name a bounded set of targets. A host MUST
+   refuse a grant of `approval:decide` whose scope is `*` alone, and treats
+   a request with no `target` as covered by no delegation.
+2. **Issued and revoked like a mandate.** A delegation is a standing grant
+   of the kind [AIP-82](/docs/aip-82) calls a mandate, and it is issued the
+   same way: the exact text of the grant is approved by a human through an
+   AIP-7 approval request with `purpose: "mandate"`. The properties that
+   AIP-82 lists as required amendments of this AIP, (a) the `purpose`
+   field, (b) one decision per `approvalId`, (c) the `preview:full`
+   channel capability, (d) the proof that the content was displayed and
+   (e) the host-rendered preview, are those of AIP-82 §Required
+   amendments. This AIP does not redefine them; a host that implements
+   issuance by mandate applies them as AIP-82 states. The grant MUST carry
+   an expiry, MUST be revocable at any time (a revoked or expired grant
+   stops matching at once, and requests it covered fall back to the human),
+   and each use is recorded in the mandate's registry of uses.
+3. **Until issuance by mandate exists.** A host that has not implemented
+   AIP-82 MAY hold the grant in the operator's own policy, written only by
+   the operator by a path no model can call, and never without an expiry.
+   It MUST NOT let any tool a model can call create, change or revoke it.
+4. **Not a human approver.** `approvers[]` of `GOVERNANCE.md` stays the
+   registry of the human signers of a governance scope. This amendment adds
+   nothing to it and an entry there grants an agent nothing.
+5. **Narrowing only.** The grant is checked by AIP-38 and, where present, by
+   the AIP-38 delegation ceiling of nested principals. A delegation can only
+   allow `approval:decide` for the targets it names; it never widens a mode
+   or an `approver`.
+
+### Admissible identities
+
+Only an identity **attested by the host** can hold or exercise
+`approval:decide`:
+
+- `operator://<ref>` of a session the host launched, resolved from the
+  operator reference set at launch (§Identity of a delegate);
+- `user://<id>` that comes from an authenticated human channel of the host
+  (an authenticated messaging identity on the list of deciders, a web link
+  credential, the owner of the host). The host derives it from the channel;
+  the caller never declares it.
+
+A human on the host's list of deciders decides a request that admits
+`user://` without an explicit grant: that is the default rule, and it reads
+as an implicit grant of `approval:decide` to the `user://` identities of
+that list. An explicit grant for a human can be added without changing
+anything else. The owner's hand over an `agent` or `any` request (rule 5
+above) is this same rule.
+
+A host MUST refuse, with `not_delegated` and the reason, each of these:
+
+- **a shared, unverified identity.** For example an identity of a harness
+  or a host that many callers share and nothing verifies. It names no one,
+  so a grant to it would reach every caller that can present it;
+- **a session identifier that is only declared**, in a request, a header or
+  a configuration entry, and not proven by the session credential
+  ([AIP-23](/docs/aip-23) §Session principals);
+- **a `session-label://` reference**, because a label names a set of
+  sessions and is assigned by a path a tool can reach;
+- **any class or wildcard principal**: a group, a prefix, `*`, or "every
+  session of this harness". A grant of `approval:decide` names one identity.
+
+A refusal states which of these applied, and does not reveal what grants
+exist.
+
+### Identity of a delegate
+
+The caller of a delegated decision is `operator://<ref>`, where `<ref>` is
+the operator reference of its session, set by the host when it launches the
+session. Rules:
+
+- A session can name only its own operator. It cannot pass another one, as
+  an argument or otherwise, and no tool a model can call modifies the
+  reference after launch. The host resolves the principal from that
+  reference only, as [AIP-23](/docs/aip-23) requires of a ref it resolves
+  (authenticated, not asserted).
+- **The operator label does not count.** The agent identity of the
+  2026-12-11 amendment (§Agent identity), which rests on the
+  [AIP-46](/docs/aip-46) operator label, is not the identity of a delegate
+  and never satisfies `approval:decide`. A label can be set by a tool a
+  model can call, so a grant must not rest on it. The same goes for the
+  default AIP-38 principal `session-label://<label>`: it MUST NOT match a
+  grant of `approval:decide`. The 2026-12-11 identity keeps its own uses
+  (consumption by a later session of the same agent, follow-ups).
+- A host that cannot supply an operator reference for a session MUST NOT
+  offer that session the delegated decision.
+- Trust boundary: a launch by the host, with the daemon's token, can name
+  any operator. That is the operator's own trust perimeter, the party who
+  runs the host and writes the grants, and not the model's. The guarantee
+  of this amendment is that a model cannot change which operator it is, not
+  that a host owner cannot launch a session as any operator.
+
+### The delegated decision: `decideByDelegate`
+
+The engine gains one verb, `decideByDelegate(id, caller, verdict, reason?)`,
+with `verdict` one of `approve` or `deny`. It is accepted only when all of
+the following hold, checked in this order:
+
+1. The request is `pending` (and not past `expiresAt`).
+2. Its `approver` is `agent` or `any`. Absent means `human`: refused.
+3. The `caller` is an admissible identity (§Admissible identities), as
+   `operator://<ref>`, and holds an unexpired, unrevoked AIP-38 grant of `approval:decide` whose scope covers the request's
+   `target`.
+
+Otherwise the host refuses and decides nothing. Refusals use these stable
+codes:
+
+| Code | Meaning |
+|---|---|
+| `not_pending` | The request is not `pending`: already decided, expired, cancelled or consumed (including a race lost to another decision). |
+| `human_only` | The request's `approver` is `human`, or absent. |
+| `not_delegated` | The caller is not an admissible identity, or holds no grant of `approval:decide` that covers the request's target (none, expired, revoked, out of scope), or the request has no `target`. |
+
+A host SHOULD NOT reveal through a refusal anything about the grants
+beyond the code. The check on the `approver` precedes the check on the
+grant, so a refusal on a `human` request never discloses who holds
+delegations.
+
+A decision that is accepted behaves like any other decision of the engine:
+one decision wins (§Race), the deny and the approve are bound to
+`payloadHash` (§Payload binding), every announcement is closed (§Closing
+what was announced), and an approve is not applied after expiry.
+
+### Signature and audit of a delegated decision
+
+A delegated decision is never recorded as a human's:
+
+- An approve produces a `signature` over the payload artifact with
+  `documentHash` equal to `payloadHash`, `decision: "approve"`,
+  `signerKind: "agent"`, `method: "agent_confirm"`, and `signer.id` equal to
+  `agent:<slug>`, where `<slug>` is an injective slug of the caller's
+  operator reference (two operators never share one). Its `evidence` has `kind: "agent_confirm"`. It carries no
+  `ipAddress`, no `userAgent` and no `signedUrlToken`: it was not a click.
+- A deny appends the `audit-event` `approval.denied` with no signature, as
+  for a human deny.
+- Every delegated decision's audit event has `actor` with
+  `id: "agent:<slug>"` and an `actorKind` of `agent`, and its `input`
+  names the `approvalId`, the `verdict`, the matched grant and
+  the `channel` `delegate`. Human decisions record `actorKind: "user"`, or
+  leave it out as before.
+- The request's `decision.channel` is `delegate`. `delegate` is not a
+  human channel: it is never listed in `channels`, no human surface offers
+  it, and a decision claiming it from a human surface MUST be refused.
+- A host that keeps a registry of approvals for an app MAY record the
+  decider as `delegated:<slug>`, so that a reader of that registry never
+  confuses an agent's decision with a human one.
+
+**The signer names the real identity.** A human decision is signed
+`user:<id>`, with the id of the authenticated human, and an agent decision
+`agent:<slug>`. A host MUST NOT sign for a human with a placeholder shared
+by every human of the host (a fixed signer such as `user:local` stays
+allowed only on a host that has one human, as §Binding already says), and
+MUST NOT sign an agent's decision as a human's.
+
+A verifier walking the chain finds, for each approved request, a signature
+over exactly `payloadHash`, and tells from `signerKind` and the `actor`
+whether a human or a delegated agent made it. A policy that requires a
+human signer reads `signerKind` and rejects `agent`.
+
+### `consume` accepts a delegated decision
+
+`consume` is unchanged in its checks (§Consume): same requester, `approved`,
+payload re-hash. A request approved through `decideByDelegate` is `approved`
+like any other, so app tools and imported tools that require a `consume`
+before they run execute after a delegated approve. No new error code
+appears. A host MUST NOT let `consume` itself decide anything.
+
+### The model-callable tool
+
+A host that exposes the delegated decision to a model names it
+`approval_decide_delegated`. It calls `decideByDelegate` and does nothing
+else: it takes the request id, the verdict and an optional reason, it
+derives the caller from the session's fixed identity and never from an
+argument, and it returns the stable refusal codes above. A host exposes it
+only in the tool profiles that name it explicitly, and never in a default
+profile. Its result MUST NOT contain tickets, bearer credentials or any
+grant content. It is the sixth operation noted in §Five verbs, and the
+only model-callable tool that moves a request out of `pending` toward
+`approved` or `denied`.
+
+### How the delegated answer and the delegated decision fit together
+
+Two agent-side gestures now exist, and they do not mix:
+
+| | Delegated answer (2026-12-13) | Delegated decision (this amendment) |
+|---|---|---|
+| For | A held permission of a harness, in the answering session's scope | A request whose `approver` is `agent` or `any` |
+| Signed | No | Yes, `agent:<slug>` |
+| Moves the request | Cancels it, reason `delegated` | `pending` to `approved` or `denied` |
+| Needs | A declared delegation of scope | An `approval:decide` grant for `operator://<ref>` covering the target |
+| A human can still decide | n/a | Yes, on an authenticated human channel; the first decision wins |
+| App and imported tools | Cannot unblock them | Can, through `consume` |
+
+For `approver: human` nothing changes: the delegated answer stays the only
+agent gesture, it stays unsigned, and it never decides. For `agent` and
+`any` the host uses the delegated decision, not the delegated answer: a
+host MUST NOT cancel an `agent` or `any` request with reason `delegated`
+as a substitute for a decision. A caller that attempts `decideByDelegate`
+on a `human` request gets `human_only`, and falling back to a delegated
+answer is then a choice the caller makes within the old rules.
+
+### Backward compatibility of this amendment
+
+Everything above is optional: the `approver` field, the `approve` mode
+(with `human` accepted as its alias), the `approval:decide` action,
+the `delegate` channel, the new codes. An older reader that does not know
+`approver` treats the request as `human`, which is the safe reading. A
+verifier that does not know `signerKind: "agent"` on an approval finds a
+signature it cannot match to a human and MUST NOT treat it as a human
+approval. A host that does not implement this amendment stays conforming to
+1.2.0: it never opens an `agent` or `any` request.
 
 ## Rationale
 
@@ -1477,6 +1828,30 @@ Threats:
   card channel's ticket and decide action are served only on a surface agent
   sessions cannot reach (see Approval requests). Residual: anything holding
   the host's local credential can reach the card surface.
+- **An agent approving what it was not given**: the delegated decision is
+  accepted only for a request the operator declared approvable by an agent
+  (`approver: agent | any`), only for a caller whose identity is the
+  operator reference fixed at launch and which no model-callable path can
+  change (the operator reference, never the operator label), and only when
+  an AIP-38 grant of `approval:decide`, issued by a human approval like an
+  AIP-82 mandate, expiring and revocable, covers the target. Mitigation: refusal codes (`human_only`,
+  `not_delegated`, `not_pending`), a grant no model-callable tool can
+  write, and a signature and audit actor that name the agent
+  (`signerKind: agent`, `agent:<slug>`), so a delegated approve is never
+  read as a human's. Residual: an operator that grants a broad `approval:decide` scope
+  to an agent accepts that agent's judgement for those targets.
+- **What the signature proves today (non-normative, future work below).**
+  In the reference implementation the signature of a decision is an HMAC
+  computed with a secret held by the host's daemon, and the audit log is
+  chained by hashes. The daemon attests who decided, from the channel or
+  the launch of the session. There is no key per identity, and a third party
+  cannot verify a signature without the daemon's secret, so a verifier
+  outside the host trusts the daemon, not the signer. This section does not
+  require more of an implementation. Future work, not a requirement of this
+  amendment: an asymmetric signature by the daemon, so that a third party
+  verifies with a public key, then, optionally, keys per human (for example
+  a passkey) and per operator, so that a signature proves the identity and
+  not only the daemon's word.
 - **Approving one payload and executing another**: mitigated by pinning the
   payload with `payloadHash` and re-hashing at consume time
   (`payload_mismatch`). The `preview` is display-only and is not covered by
@@ -1500,3 +1875,4 @@ Threats:
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
 | 1.1.0 | 2026-12-11 | Follow-up amendment: agent identity (AIP-46 operator label of a root session); approvals consumable by a later session of the same agent identity; expiry observable at the instant (eager emission SHOULD, consumers never rely on lazy expiry); cancel on a human's `drop`; audit actions named by other AIPs. |
 | 1.2.0 | 2026-12-13 | Approvable targets amendment (draft): identifier grammar and prefix matching for the things a human is asked to allow (app, action, imported, harness, workflow); held harness permissions and workflow approval steps as approvals; operator modes `auto`, `human`, `bypass` as a policy layer that never changes a declared approval class (AIP-39); declarative notification settings owned by the host, never chosen by an agent; one answer on any channel unblocks everywhere once; delegated answers are unsigned and not decisions. Additive. Not yet implemented. |
+| 1.3.0 | 2026-12-14 | Agent approval amendment (draft): an agent decides only what the operator declared approvable by an agent (`approver: human \| agent \| any`, `human` by default and for every earlier record), under its own AIP-9 operator identity fixed at launch, by a delegation that is an AIP-38 grant of `approval:decide` to `operator://<ref>`, scoped to bounded targets, issued and revoked like an AIP-82 mandate (the operator label of AIP-46 does not count); modes `auto`, `approve`, `bypass` with `human` kept as a read alias; `decideByDelegate` with refusal codes `not_delegated`, `human_only`, `not_pending`; signature `signerKind: agent` and `agent:<slug>`, human signer `user:<id>`; a single principal model (`user://` or `operator://`, only identities attested by the host admissible, `approver` constraining the type); `consume` accepts a delegated decision; the delegated answer of 1.2.0 is unchanged for `approver: human`. Replaces "Agents never decide" with a narrower rule. Additive. Not yet implemented. |
