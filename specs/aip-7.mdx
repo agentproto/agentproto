@@ -1404,8 +1404,8 @@ An approval request, and the setting that opens it, carries an OPTIONAL
 | Value | Who may decide |
 |---|---|
 | `human` | Only a human, on a declared human channel. This is the default. |
-| `agent` | Only an agent holding a declared delegation (below). No human channel is offered. |
-| `any` | A human on a declared channel, or an agent holding a declared delegation. The first decision wins. |
+| `agent` | An agent holding a declared delegation (below). It is handed to the delegated session and is not announced by messaging ([AIP-80](/docs/aip-80)). The owner, or a human on the host's list of deciders, can still decide it on an authenticated human channel (an operator route, a session chat). The first decision wins. |
+| `any` | A human on a declared channel, or an agent holding a declared delegation. It is announced to humans and handed to the delegated session. The first decision wins. |
 
 Rules:
 
@@ -1423,14 +1423,20 @@ Rules:
    `approve`. A setting that pairs it with `auto` or `bypass` is invalid and
    the host MUST refuse it. An unreadable or invalid value resolves to
    `human`.
-5. **`any` and atomicity.** The engine decides atomically (see §Race). When
-   a human and an agent answer together, exactly one decision is recorded
-   and the other caller sees the state that won, with `not_pending` for an
-   agent. A human can always decide an `any` request.
+5. **`agent`, `any` and atomicity.** The engine decides atomically (see
+   §Race). For `agent` and `any`, when a human and an agent answer
+   together, exactly one decision is recorded and the other caller sees the
+   state that won, with `not_pending` for an agent. A human on an
+   authenticated human channel can always decide an `agent` or `any`
+   request: delegating to an agent never removes the owner's hand. For
+   `agent` that channel is not announced by messaging; the human reaches
+   the request through the surfaces they already use, and the decision
+   follows every rule of §Human channels.
 6. **No fallback to a looser mode.** When no delegate is reachable, an
-   `agent` request stays `pending` until it expires. An `any` request stays
-   open to humans. Nothing becomes `auto`, `bypass`, or a different
-   `approver`.
+   `agent` request stays `pending`, still decidable by an authenticated
+   human, until it expires. It is not announced by messaging because of
+   that. An `any` request stays open to humans. Nothing becomes `auto`,
+   `bypass`, or a different `approver`.
 
 ### Modes: `auto`, `approve`, `bypass`
 
@@ -1604,6 +1610,7 @@ Two agent-side gestures now exist, and they do not mix:
 | Signed | No | Yes, `agent:<operator>` |
 | Moves the request | Cancels it, reason `delegated` | `pending` to `approved` or `denied` |
 | Needs | A declared delegation of scope | An entry in `approvals.approvers` covering the target |
+| A human can still decide | n/a | Yes, on an authenticated human channel; the first decision wins |
 | App and imported tools | Cannot unblock them | Can, through `consume` |
 
 For `approver: human` nothing changes: the delegated answer stays the only
