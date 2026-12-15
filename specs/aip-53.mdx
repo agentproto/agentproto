@@ -259,6 +259,8 @@ interface AppDeclaredType {
 /**
  * One named storage requirement resolved by the host. See
  * [Declared types and named binds](#declared-types-and-named-binds-datatypes-databinds).
+ * `scope` is the advisory bind scope described there, never the app scope
+ * an install is applied to.
  */
 type AppDataBind =
   | { name: string; kind: "files"; scope?: "process" | "host" }
@@ -2847,23 +2849,40 @@ default path.
 
 ### Declared types and named binds (`data.types`, `data.binds`)
 
-Both lists are OPTIONAL. Each list MUST have unique kebab-case names.
-Types describe published records and binds describe storage requirements.
-Declaring either list does not grant access to data.
+Both lists are OPTIONAL. Names are kebab-case, and a host MUST reject a
+manifest that repeats a name inside one list. The two lists are separate
+namespaces, so a type and a bind MAY share a name. Types describe
+published records and binds describe storage requirements. Declaring
+either list does not grant access to data.
 
 **Types.** Each entry names a published record, carries a positive integer
 version, and references a JSON Schema file in the bundle. A breaking shape
 change MUST increment the version. The host MUST validate the schema and
 resolve its references from the bundle without fetching remote resources.
-Internal tables and indexes remain the responsibility of app migrations.
+A schema MUST be written for draft-07 (the default when `$schema` is
+absent), 2019-09 or 2020-12, and a host MUST refuse a bundle whose schema
+declares any other dialect. Internal tables and indexes remain the
+responsibility of app migrations.
 
 **Binds.** Each entry names a compatible storage kind. SQLite and files
 are local to one host and cannot satisfy `network` scope. SQLite MUST NOT
-use a shared network filesystem. Postgres supports network scope.
-The default scope is `host`. SQL binds with `schema: true` MUST name a
-bundle-relative migrations directory. The app runs its own migrations.
-With `schema: false`, the app expects existing storage already shaped for
-its use. File binds declare neither schema nor migrations.
+use a shared network filesystem. Postgres supports network scope. SQL
+binds with `schema: true` MUST name a bundle-relative migrations
+directory. The app runs its own migrations. With `schema: false`, the app
+expects existing storage already shaped for its use. File binds declare
+neither schema nor migrations.
+
+**Bind scope.** A bind's `scope` is the reach the app expects of that
+storage. It is operator metadata: a host MUST NOT treat it as an
+isolation or reachability guarantee. `process` means the app
+expects one process at a time to touch the storage and serializes access
+itself; `host`, the default, means the app's processes on one host are
+expected to share it; `network` means a Postgres store expected to be
+reachable beyond the host. A host MUST reject a value the bind's `kind`
+does not allow — `network` on `files` or `sqlite` — and MUST NOT widen,
+narrow or enforce placement from the declared scope. This is the bind
+scope, and it is unrelated to the app scope an installed app is applied
+to (`app_apply` / `app_unapply`).
 
 **Resolution.** The host MUST validate bundle paths for containment (a
 bundle path is relative, not padded with whitespace, with no drive letter,
@@ -2878,10 +2897,10 @@ bind only when explicitly granted by host policy. UI and agent callers
 use the owning app's exposed tools and resources.
 
 The host MUST refuse activation with `BIND_MISSING` when a required mapping
-is absent, or `BIND_INCOMPATIBLE` when an assigned backend fails the
-declared requirements. Before changing an existing mapping, the host
-requires explicit reassociation or verified transfer. It MUST NOT silently
-initialize empty storage in place of existing data.
+is absent or unresolvable, or `BIND_INCOMPATIBLE` when an assigned backend
+fails the declared requirements. Before changing an existing mapping, the
+host requires explicit reassociation or verified transfer. It MUST NOT
+silently initialize empty storage in place of existing data.
 
 An accounting app can publish `receipt` and `journal-entry` schemas
 linked by `receiptId`, with a SQLite bind for the records and a files

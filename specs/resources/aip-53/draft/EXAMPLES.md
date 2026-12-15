@@ -60,6 +60,17 @@ data:
     file: config.json              # resolved in the data dir
   seed: seed                       # copied into the data dir at first initialization
   enforce: warn                    # the default
+  types:                           # records published outside the app, each with a bundled schema
+    - name: trip
+      version: 1
+      schema: schemas/trip.json
+  binds:                           # storage the host places; a bind's scope is advisory and defaults to host
+    - name: trips
+      kind: sqlite
+      schema: true                 # the app runs these migrations itself
+      migrations: migrations
+    - name: photos
+      kind: files
 category: travel
 ---
 ```
@@ -67,6 +78,12 @@ category: travel
 Every field is OPTIONAL: `data: { dir: "data" }` alone — or no `data`
 block at all, as in every other example on this page — validates
 unchanged against the schema.
+
+`types` and `binds` are the two lists AIP-53's *Declared types and named
+binds* section defines: the record schemas the app publishes for other
+consumers, and the storage the host places for it. A bind's `scope` is
+advisory and defaults to `host`; the host decides where the storage
+lives, never the bundle.
 
 `category` is freeform — hosts surface it in catalogs/trees but MUST NOT
 validate it against a fixed enum.
