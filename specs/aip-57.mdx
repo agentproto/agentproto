@@ -5,8 +5,9 @@ aip: 57
 status: Review
 type: Standards Track
 created: 2026-09-13
+updated: 2026-12-16
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 2, 42, 43]
+requires: [1, 2, 42, 43, 61]
 discussions-to: https://github.com/agentproto/agentproto/discussions/57
 layer: primitives
 package: "@agentproto/model-routing"
@@ -19,7 +20,7 @@ package: "@agentproto/model-routing"
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Review |
 | Type | Standards Track |
-| Requires | [AIP-42](/docs/aip-42), [AIP-43](/docs/aip-43) |
+| Requires | [AIP-42](/docs/aip-42), [AIP-43](/docs/aip-43), [AIP-61](/docs/aip-61) |
 | Created | 2026-09-13 |
 | Package | `@agentproto/model-routing` |
 
@@ -204,16 +205,49 @@ the served identity to the client (e.g. an `x-served-model` response header).
 Distinct from a chain, a Route MAY carry ordered fallbacks:
 
 ```ts
+interface Rung extends Route {
+  /** How this rung differs from the entry it replaces. REQUIRED on every rung. */
+  equivalence: "same" | "twin" | "base" | "degraded"
+}
+
 interface Route {
   // …
-  fallbacks?: readonly Route[]
+  fallbacks?: readonly Rung[]
 }
 ```
+
+The walk is flat: a rung MUST NOT declare `fallbacks`, and a host MUST refuse
+a nested rung at load.
 
 A chain answers *which candidate serves this conversation*; a rung answers
 *what to do when the chosen one errors*. A rung MUST only be taken on a failure
 of the preceding entry, and taking one MUST NOT change the sticky selection for
 subsequent turns of the same conversation.
+
+**Equivalence.** A rung MUST declare `equivalence`: how the model it serves
+differs from the entry it replaces. `same` — the identical model at the identical
+provider (a retry under another credential). `twin` — the identical model served
+by a different provider or host. `base` — the base model a fine-tune derives
+from. `degraded` — a different, weaker model. A rung that changes the served
+model or the provider without saying so is non-conformant, and a host MUST refuse
+such a configuration at load rather than discover it at request time.
+
+**Data profile.** A rung MUST NOT leave the data profile of the request. When
+a request is `local-only` (AIP-61 §5), a rung served outside that boundary MUST
+NOT be taken: the walk ends in a hard failure (`privacy_upstream_refused`), never
+in a silent substitution to a reachable vendor. A configuration whose only
+satisfying rungs leave a configured profile MUST be refused at load. Where the
+profile is supplied per request (AIP-61 §5's `privacy` on `agent_start`), the
+gateway MUST enforce the boundary at request time, and a successful load never
+replaces that refusal.
+
+**Report.** Taking a rung MUST be reported — to the client, the identity
+actually served, and to the operator, the cause that moved the walk and how many
+rungs were taken. Reporting is normative because without it a client cannot
+distinguish a model that served from a model that substituted, and cost
+attribution observes the wrong model. The vocabulary of causes and the carrier of
+the report (a response header, a body field) are transport concerns and stay out
+of this AIP; remaining silent MUST NOT be an option a host may choose.
 
 ### 7. Purity
 
@@ -259,6 +293,10 @@ away in every file listing and grep.
 
 This AIP introduces a new primitive; nothing existing changes meaning.
 
+§6 requires `equivalence` on every rung. A `fallbacks` array written before
+this amendment is no longer conformant without it: an implementation MUST
+refuse it at load and name the missing field, rather than assume `same`.
+
 The three implementations in §Motivation are each a strict subset, so each can
 adopt incrementally:
 
@@ -292,6 +330,9 @@ a literal ref never enters the layer stack.
   observe the virtual key while the request is served by a chain member, cost
   attribution and rate accounting are wrong in a way that is invisible to the
   operator.
+- **A rung is an egress decision.** The data-profile rule of §6 exists because
+  a failover path is the shortest way around a data-profile boundary that the
+  primary path respects.
 
 ## Reference Implementation
 
