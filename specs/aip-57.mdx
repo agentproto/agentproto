@@ -7,7 +7,7 @@ type: Standards Track
 created: 2026-09-13
 updated: 2026-12-16
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 2, 42, 43]
+requires: [1, 2, 42, 43, 61]
 discussions-to: https://github.com/agentproto/agentproto/discussions/57
 layer: primitives
 package: "@agentproto/model-routing"
@@ -20,7 +20,7 @@ package: "@agentproto/model-routing"
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Review |
 | Type | Standards Track |
-| Requires | [AIP-42](/docs/aip-42), [AIP-43](/docs/aip-43) |
+| Requires | [AIP-42](/docs/aip-42), [AIP-43](/docs/aip-43), [AIP-61](/docs/aip-61) |
 | Created | 2026-09-13 |
 | Package | `@agentproto/model-routing` |
 
@@ -233,7 +233,10 @@ such a configuration at load rather than discover it at request time.
 a request is `local-only` (AIP-61 §5), a rung served outside that boundary MUST
 NOT be taken: the walk ends in a hard failure (`privacy_upstream_refused`), never
 in a silent substitution to a reachable vendor. A configuration whose only
-satisfying rungs leave the profile MUST be refused at load.
+satisfying rungs leave a configured profile MUST be refused at load. Where the
+profile is supplied per request (AIP-61 §5's `privacy` on `agent_start`), the
+gateway MUST enforce the boundary at request time, and a successful load never
+replaces that refusal.
 
 **Report.** Taking a rung MUST be reported — to the client, the identity
 actually served, and to the operator, the cause that moved the walk and how many
@@ -288,7 +291,7 @@ away in every file listing and grep.
 This AIP introduces a new primitive; nothing existing changes meaning.
 
 §6 requires `equivalence` on every rung. A `fallbacks` array written before
-this amendment is still valid, and becomes incomplete: an implementation MUST
+this amendment is no longer conformant without it: an implementation MUST
 refuse it at load and name the missing field, rather than assume `same`.
 
 The three implementations in §Motivation are each a strict subset, so each can
