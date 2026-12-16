@@ -21,8 +21,8 @@ assets:
       - { id: "WORKSPACE_CREDITS:bonus",   asset: WORKSPACE_CREDITS, restriction: [unearned] }
 primaryAsset: WORKSPACE_CREDITS
 
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }
 taxBasis: gross
 
 features:
