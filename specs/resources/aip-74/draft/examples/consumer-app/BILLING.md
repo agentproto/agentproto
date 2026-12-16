@@ -35,8 +35,8 @@ assets:
       - { id: "APP_POINTS:default", asset: APP_POINTS, restriction: [], defaultTtlMs: 31536000000 }
 primaryAsset: APP_CREDITS
 
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }
 taxBasis: gross
 
 features:

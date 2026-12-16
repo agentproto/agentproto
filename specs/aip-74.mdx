@@ -86,8 +86,8 @@ assets:                               # required; AIP-49 declarations, inline or
   - { ref: aip://49/EUR }             #   fiat: its `default` partition is implicit
   - <AssetDeclaration>                #   the credit, the points
 primaryAsset: <ASSET_REF>             # required; spends draw from it; its peg is DERIVED from anchor
-anchor: { currency: USD, creditsPerUnit: 100 }   # required; the one adjustable value of a credit (rule 26)
-fx: { EUR: 1.18 }                     # fixed config; other fiat rates follow by cross-multiplication
+anchor: { currency: USD, creditsPerUnit: "100" }   # required; the one adjustable value of a credit (rule 26)
+fx: { EUR: "1.18" }                   # fixed config; other fiat rates follow by cross-multiplication
 spendOrder: [<partition-id>, ...]     # optional tie-break after the AIP-49 order
 taxBasis: net | gross                 # required if any conversion starts from fiat (rule 13)
 
@@ -602,8 +602,8 @@ The credit's value is anchored to a single currency (`anchor`), and all other
 fiat entry rates follow by cross-multiplication using fixed configuration (`fx`).
 
 ```yaml
-anchor: { currency: USD, creditsPerUnit: 100 }   # required: the ONE adjustable value of a credit
-fx: { EUR: 1.18 }                               # fixed in configuration: anchor units per local unit
+anchor: { currency: USD, creditsPerUnit: "100" }   # required: the ONE adjustable value of a credit
+fx: { EUR: "1.18" }                               # fixed in configuration: anchor units per local unit
 ```
 
 26. The credit's value is defined by `anchor` only. For any other fiat `F`, the
@@ -693,8 +693,13 @@ one sub-case of BILL-RATES-HOST-FX:
 
 A rate is read as text, never as a binary float: the parser takes the source
 text of the YAML scalar of `fx` (`1.18` is the decimal 1.18; a parser that has
-already turned it into a float is not conformant, and a host MAY write the
-value as a string, `"1.18"`). `fxRates` accepts only decimal strings: a JavaScript
+already turned it into a float is not conformant). The manifest writes the rate
+quoted, `fx: { EUR: "1.18" }`: `BILLING.schema.json` types
+`anchor.creditsPerUnit` and every `fx` value as a string, because an unquoted
+YAML scalar projects to the JSON number 1.18 and a number past about 17
+significant digits no longer carries its text. An unquoted scalar is still read
+from its source text and gives the same rate, so an existing manifest is not
+refused; quoting is what makes it validate against the schema. `fxRates` accepts only decimal strings: a JavaScript
 `number` or any other type is rejected, whatever its value, so that no rate
 passes through a binary float. The canonical form of a rate, for E7 and
 for the digest below, is its decimal string without exponent, without a

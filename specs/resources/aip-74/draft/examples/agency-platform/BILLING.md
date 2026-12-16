@@ -23,8 +23,8 @@ assets:
       - { id: "PLATFORM_CREDITS:bonus",        asset: PLATFORM_CREDITS, restriction: [unearned] }
 primaryAsset: PLATFORM_CREDITS
 
-anchor: { currency: USD, creditsPerUnit: 100 }
-fx: { EUR: 1.18 }
+anchor: { currency: USD, creditsPerUnit: "100" }
+fx: { EUR: "1.18" }
 taxBasis: net
 
 features:
