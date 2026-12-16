@@ -11,8 +11,8 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/67
 layer: host
 package: "@agentproto/quota"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/quota
-version: 1.0.0
-updated: 2026-12-11
+version: 1.0.1
+updated: 2026-12-16
 ---
 
 | Field | Value |
@@ -21,7 +21,7 @@ updated: 2026-12-11
 | Title | QUOTA (quota/v1): a comparable headroom signal for inference spend |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.0.1 |
 | Type | Standards Track |
 | Requires | [AIP-43](/docs/aip-43) (the registry handles a reader is registered through) |
 | Created | 2026-10-19 |
@@ -264,7 +264,21 @@ What readers exist today, and what basis each yields:
 | OpenRouter key credits | `GET /api/v1/key` — `limit`, `limit_remaining`; a `null` `limit_remaining` means an uncapped key, so no window is emitted | `provider` |
 | Moonshot balance | `GET /v1/users/me/balance` — `data.available_balance` (USD); a balance with no window ⇒ `credits` only | `provider` |
 | Codex usage windows | the `rate_limits` payload — `used_percent`, `window_minutes`, `reset_at`; `remainingPct = 100 - used_percent` | `provider` |
-| opencode Go / Zen hosts | no official quota API is documented for them; the only honest basis is `observed` (e.g. from a rate-limit error this host actually received) | `observed` |
+| opencode Go / Zen hosts | `GET /inference/go/v1/usage` — documented at `https://opencode.ai/docs/console/go/` (§ Usage); returns `usage.rolling`, `usage.weekly` and `usage.monthly`, each with `status` (`ok` or `rate-limited`), consumed `percent` (integer 0–100) and `resetsAt` (ISO 8601) | `provider` |
+
+The opencode Go/Zen usage endpoint and console agree on consumption: the
+figure is the provider's, not a deduction from this host's traffic. Converting
+its response into `QuotaStatus` has three traps:
+
+- `percent` is **consumed**, not remaining: `remainingPct = 100 - percent`.
+- `percent` is **rounded to an integer**, so the complement carries only that
+  precision.
+- `usage.rolling`, `usage.weekly` and `usage.monthly` are not the expected
+  `windows[]` array: an adapter MUST map each to a `QuotaWindow` (with an `id`
+  and `resetsAt`) before publishing the status.
+
+Where a surface is genuinely undocumented, `basis: observed` remains the
+honest label — for example, a rate-limit error this host actually received.
 
 This table is a starting inventory, not a conformance list. New sources
 join by registering a reader; undocumented surfaces arrive as connectors
@@ -392,4 +406,5 @@ sources listed above.
 
 | Version | Date | Change |
 |---|---|---|
+| 1.0.1 | 2026-12-16 | Initial sources: opencode Go/Zen hosts document a quota endpoint, so their basis is `provider`; conversion notes added. |
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
