@@ -260,12 +260,15 @@ came from. A judge MUST NOT claim a tag it did not earn.
 
 | Kind | Tag | Source |
 |---|---|---|
-| `rules` | `exact` or `heuristic` | Structural matches use `exact`. Semantic matches use `heuristic` and do not enter calibration metrics (§8). A matching rule returns a distribution and, for a rules pack, its rule identity. No match abstains with `no-match`. |
+| `rules` | `exact` or `heuristic` | Structural matches use `exact`. Semantic matches use `heuristic`. A matching rule returns a distribution and, for a rules pack, its rule identity. No match abstains with `no-match`. |
 | `typed` | `native` | The model's own output distribution (a reranker, an NLI model, an embedding with a classifier head). |
 | `llm` | `native` | Token log-probabilities of each full option key, summed over the key's tokenisation and renormalised over the options. Only valid when the provider exposes logprobs under the constrained output used. |
 | `llm` | `sampled` | `k >= 3` samples with temperature > 0 (or the provider's equivalent diversity control); probabilities are vote frequencies. If all `k` samples are byte-identical in their raw output, the answer is `invalid-output` (deterministic decoding, not agreement). |
 | `llm` | `self-reported` | One sample whose probabilities the model wrote. Permitted only when the rung sets `allowSelfReported: true`; otherwise the engine records the answer and abstains with `self-reported`. Metrics (§8) MUST report self-reported rungs separately. |
 | `human` | `exact` | A reply answers with probability 1; "I don't know" is `declined`; no reply is `expired`. |
+
+Only a rules judge answering from a semantic match may claim
+`heuristic`. That tag describes a decision derived from indicators.
 
 ### 3. The ladder
 
@@ -332,6 +335,11 @@ decided, the decision is the **fallback**:
   for a profile-generated ladder without a fallback (§10);
 - for `probability`: `status: "undecided"` unless a `fallback` boolean is
   declared.
+
+A caller MUST NOT interpret an `undecided` choice as any option.
+A caller acting on the decision MUST follow the safest behavior defined
+by its policy for this outcome or refuse to act. When the policy has
+no safe behavior for an undecided result, the caller MUST refuse to act.
 
 ### 4. Floor and direction
 
@@ -472,7 +480,8 @@ projections:
 and a host MUST keep them apart:
 
 1. **Load error.** A missing, invalid or mismatched pack MUST raise an
-   alert. On initial load without a valid pack, its judge is absent and
+   alert. Pack registration is atomic: a host MUST NOT register a
+   subset of a pack. On initial load without a valid pack, its judge is absent and
    each dependent manifest fails validation (§9). The host MUST NOT
    substitute a default ladder. On failed reload, dependent decisions
    continue using the last valid pack without changing its identity.
@@ -485,6 +494,10 @@ and a host MUST keep them apart:
    configuration, including a new credential at the same reference.
    A timer alone does not reset it. Subsequent `circuit-open` traces MUST
    carry `circuitCause: "configuration-error"`.
+   A host MUST classify a quota error as a configuration error only
+   when a documented provider error code or a declared provider-specific
+   classification identifies it as requiring operator action. If the
+   host cannot tell, it MUST use `unavailable`.
 3. **Transient failure.** `unavailable` follows the cool-down above.
    Subsequent `circuit-open` traces MUST carry
    `circuitCause: "unavailable"`.
@@ -593,9 +606,8 @@ is validated before it ships.
 
 **The 2026-12-18 rule metrics amendment.** For a `rules` judge, metrics
 MUST also be reported per rule id and per rule family (`structural` or
-`semantic`, §10). Rules of family `semantic` are indicators, not exact
-matches: they MUST NOT enter calibration metrics, and their accuracy is
-reported on their own. Use the rule identity on the rung trace (§5).
+`semantic`, §10). Answers tagged `heuristic` MUST NOT enter calibration
+metrics. Report their accuracy separately. Use the rule identity on the rung trace (§5).
 Health metrics MUST count configuration and transient circuit openings
 separately by their recorded cause.
 
@@ -678,8 +690,9 @@ This applies to each answered rung, including answers below threshold.
 The [guardpoint profile](https://github.com/agentproto/ts/tree/main/packages/guardpoint)
 defines the pack format and the frozen digest algorithm
 `guardpoint.rules-digest/v1`. Changes to the algorithm require a new
-version marker. These packs supply rules to a workspace-local registry
-entry and are located by workspace path. AIP-62 review packs serve
+version marker. The link documents the profile. The versioned digest
+identifier defines the contract. These packs supply rules to a workspace-local registry
+entry and are located by workspace path. [AIP-62](/docs/aip-62) review packs serve
 review policy and have their own reference and digest contract pending
 a common PACK AIP.
 
