@@ -389,9 +389,6 @@ interface PolicyDecisionRecord {
   reason:      "no-grant" | "condition-failed" | "requirement-failed" | "limit-exceeded" | "explicit-revoke" | "explicit-deny" | "resource-policy-unavailable" | "ttl-expired" | "matched-grant"
   principal:   IdentityRef
   action:      ActionRef
-  scope?:      string
-  riskLevel?:  0 | 1 | 2 | 3
-  approvalClass?: "auto" | "always" | "on-mutate" | `policy:${string}`
   grantId?:    string
   policyChain: Array<{
     source: "inline" | { ref: string } | { file: string }
@@ -403,6 +400,23 @@ interface PolicyDecisionRecord {
 ```
 
 This record is what audit consumers ingest, not raw POLICY.md.
+
+### Audit records for combined evaluations (added 2026-12-18)
+
+> **Draft AIP-38 amendment** (2026-12-18). *Normative identifiers
+> (field names, literals, reason strings) are English and final.*
+
+**Problem.** A call that requires several policy evaluations needs an
+audit record that identifies which scope and approval floor each used.
+This amendment adds optional fields to `PolicyDecisionRecord`:
+
+```ts
+interface PolicyDecisionRecord {
+  scope?:      string
+  riskLevel?:  0 | 1 | 2 | 3
+  approvalClass?: "auto" | "always" | "on-mutate" | `policy:${string}`
+}
+```
 
 An action contract may require several policy evaluations for one
 invocation, as with `message:send` in [AIP-39](/docs/aip-39). The host
