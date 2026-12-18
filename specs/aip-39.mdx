@@ -481,47 +481,50 @@ action a reaction may target. As with the other runtime actions, the
 table is not a permission: the effective decision is an AIP-38 policy
 evaluation.
 
-### The 2026-12-18 send action amendment (draft)
+### Standard outbound message action (added 2026-12-18)
 
-§Standard runtime actions gains one action for a message that leaves
-the host. `session:message` delivers a message to another session's
-inbox; it does not cover a mail to a person outside the host, a chat
-message to a phone, or a publication. The standard library gains:
+`message:send` sends a message outside the host's own sessions.
+`session:message` continues to address another session's inbox.
 
-| id | library entry | category | target_kind | mutates | risk_level | approval | semantics |
-|---|---|---|---|---|---|---|---|
-| `message:send` | `@agentik/actions/standard/message-send` | `runtime` | `message-target` | `[]` | 2 | `auto` | Send a message to a recipient or through a transport, outside the host's own sessions. |
+| id | library entry | category | target_kind | mutates | risk_level | approval |
+|---|---|---|---|---|---|---|
+| `message:send` | `@agentproto/actions/standard/message-send` | `runtime` | `message` | `["message:outbound"]` | 2 | `auto` subject to the mandatory floors below |
 
-**Target.** The target is the recipient or the transport, in one of
-these forms: `owner` (the principal who owns the host), `third-party:<id>`
-(a person or a system outside the host), `public` (anyone can read it:
-a post, a page), or `transport:<name>` (a named channel, whatever its
-recipient). The transport is not the recipient: a grant on
-`transport:smtp` does not say who may be written to.
+**Targets and evaluation.** The host MUST use transport metadata to
+classify the audience. Evaluate `owner` for the host owner,
+`third-party:<id>` for any other identified recipient, and `public`
+for a publication accessible to an unrestricted audience, including
+an unlisted link accessible to anyone who has it. For multiple
+recipients, evaluate each recipient. For a known audience and a named
+transport, also evaluate `transport:<name>`. All evaluations MUST
+allow before the host sends, as with `session:control` and its implied
+spawn evaluations. A transport grant alone cannot authorize a send to
+a known recipient or to a known public audience. If the audience
+cannot be classified, require a named transport, evaluate it at the
+stricter floor, and record that the audience was unknown. Hosts MUST
+use a transport name that identifies the destination when policies
+need to distinguish public destinations.
 
-**Risk rationale.** `message:send` is risk 2: an external side effect.
-Once sent, the message is outside the host's control, and a host can
-rarely take it back. It is not risk 3 by default because a send to the
-owner, or over a transport the owner reads, can be followed by a
-correction. A host SHOULD declare `public` targets risk 3 and SHOULD
-set `approval: always` for `third-party:<id>` and `public` targets; a
-host that lets a decision decide (an AIP-65 `human` rung, or an AIP-7
-approval request) instead of a blanket rule declares
-`approval: policy:<ref>` naming that rule. These are floors the host
-may raise, never lower. Where a host checks the content of the message
-before it leaves, that check is not part of this action: the action is
-the send.
+**Mandatory floors.** Risk 2 reflects the external side effect of a
+send. The host MUST apply risk 3 and `approval: always` or
+`approval: policy:<ref>` naming an [AIP-38](/docs/aip-38) policy to
+third-party, public and unknown audiences. A required transport
+evaluation cannot reduce that protection. The `auto` floor applies
+only to the owner and to transports verified to be read by the owner
+where no stricter audience classification applies. For other
+transports, apply the stricter floor. Record the applied risk and
+approval class for each evaluation. The host MAY raise these floors.
 
-**Optional scope.** A grant MAY narrow `message:send` with `scope`:
+**Optional scope.** Grants MAY name `owner`, `public`,
+`third-party:<id>`, `third-party:<prefix>*`, `transport:<name>`, or
+`transport:<prefix>*`. A typed prefix with an empty value
+(`third-party:*` or `transport:*`) matches nothing.
 
-| id | scope |
-|---|---|
-| `message:send` | `owner`, `third-party:<id>`, `third-party:<prefix>*`, `public`, `transport:<name>`, or `transport:<prefix>*` |
-
-**Ownership.** AIP-39 declares the id only. What a message contains and
-how a transport carries it belong to the transport's own contract. As
-with the other runtime actions, the table is not a permission: the
-effective decision is an AIP-38 policy evaluation.
+**Audit and content.** The action declares `fires_events:
+["message:sent"]`, a namespaced [AIP-37](/docs/aip-37) event emitted
+after the transport confirms the send. The transport owns the message
+format. Content review is a separate step, as discussed in
+[AIP-62](/docs/aip-62) §Open questions.
 
 ## Composition pattern (`inline | ref | file`)
 
@@ -779,17 +782,12 @@ operator keeps doing so, and the declaration only gives the id a home. A
 host that adopts the entries SHOULD map any ad-hoc rule about who may
 checkpoint, compact or archive a session onto grants on these ids.
 
-### The 2026-12-18 send action amendment (draft)
+### Outbound message compatibility (2026-12-18)
 
-§Standard runtime actions gains `message:send`: one action for a
-message that leaves the host, targeted at the recipient (`owner`,
-`third-party:<id>`, `public`) or at a transport (`transport:<name>`).
-It is additive: no existing action id changes shape, `session:message`
-keeps its own id, and a host that does not send messages outside its
-own sessions is unaffected. The risk level (2), the approval floor
-(`auto`) and the recommended raises for third-party and public targets
-are a proposal for the AIP's author to confirm or change before this
-amendment leaves draft.
+`message:send` adds an outbound action. Existing action ids and
+`session:message` retain their meaning. Adopt the recipient and
+transport evaluations together when migrating an existing outbound
+transport.
 
 ## Security considerations
 
