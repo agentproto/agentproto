@@ -1,6 +1,6 @@
 ---
 title: "AIP-65: DECISION (decision/v1): typed questions answered by an escalation ladder of judges"
-description: "Names the decision, a typed question (choice, ordinal or probability; extract reserved) answered by an ordered ladder of interchangeable judges (rules, typed models such as Jev, schema-constrained LLMs, humans), as a first-class primitive. Fixes the question forms and result shapes, the conservative ordinal pick, the Judge contract (kind, forms, exposure class, calibration tag, answer or abstain), the rung modes (decide, bound, verify), the escalation rule, the deterministic floor, per-rung projections and exposure limits, health and budgets, synchronous and durable execution, the decision record, labels and audits, the DECISION.md manifest (kind: decision), the judge registry, and the host surface (decision_run, decision_label, decision_eval, the workflow `decide` step)."
+description: "Names the decision, a typed question (choice, ordinal or probability; extract reserved) answered by an ordered ladder of interchangeable judges (rules, typed models, schema-constrained LLMs, humans), as a first-class primitive. Fixes the question forms and result shapes, the conservative ordinal pick, the Judge contract (kind, forms, exposure class, calibration tag, answer or abstain), the rung modes (decide, bound, verify), the escalation rule, the deterministic floor, per-rung projections and exposure limits, health and budgets, synchronous and durable execution, the decision record, labels and audits, the DECISION.md manifest (kind: decision), the judge registry, and the host surface (decision_run, decision_label, decision_eval, the workflow `decide` step)."
 aip: 65
 status: Draft
 type: Schema
@@ -31,7 +31,7 @@ ordered **ladder** of **judges**. A question has a **form**: `choice`
 (one option from a set), `ordinal` (one level on an ordered scale) or
 `probability` (how likely a statement is true); `extract` is reserved.
 A judge is anything that can answer a form: deterministic **rules**, a
-**typed** model that returns probabilities natively (Jev, a reranker, a
+**typed** model that returns probabilities natively (a reranker, a
 locally trained classifier head), a schema-constrained **llm**, or a
 **human**. Judges are interchangeable when they support the question's
 form and are allowed to see the rung's data. Each rung either answers
@@ -57,10 +57,10 @@ codebase, with no shared contract:
 
 | Where | What it does | Status |
 |---|---|---|
-| Session steward (`packages/apps/session-steward/.agentproto/workflows/session-steward/`, `agentproto steward`) | classify per idle session with rules and Jev (`minConfidence` 0.8), then an agent analysis that re-checks non-`keep` and low-confidence rows, then rule-based acts gated by `--apply`. Outcomes record `steward-rules | jev | agent | user`. | shipped |
-| A push-gate range router (downstream, `scripts/review/router.mjs`) | skip / standard / deep per git range from path globs and a signal score; a Jev shadow on metadata only behind `GATE_JEV=on` | router shipped; Jev shadow built, never run |
-| A `ProbabilisticOracle` (downstream, graph-orm memory) | `classify`, `rate`, `evaluate`; implementations `jev`, `llm`, `embed` (`head` declared, not implemented). Its LLM implementation asks the model to write its own probabilities, the practice §2 forbids. | shipped |
-| Daemon `packages/runtime/src/jev-client.ts`, a forge adapter | copies of the same Jev `choice` contract | shipped |
+| Session steward (`packages/apps/session-steward/.agentproto/workflows/session-steward/`, `agentproto steward`) | classify per idle session with rules and a typed model (`minConfidence` 0.8), then an agent analysis that re-checks non-`keep` and low-confidence rows, then rule-based acts gated by `--apply`. Outcomes record `steward-rules | typed | agent | user`. | shipped |
+| A push-gate range router (downstream, `scripts/review/router.mjs`) | skip / standard / deep per git range from path globs and a signal score; a typed-model shadow on metadata only | router shipped; typed-model shadow built, never run |
+| A `ProbabilisticOracle` (downstream, graph-orm memory) | `classify`, `rate`, `evaluate`; implementations `typed-model`, `llm`, `embed` (`head` declared, not implemented). Its LLM implementation asks the model to write its own probabilities, the practice §2 forbids. | shipped |
+| Daemon and forge clients | copies of the same typed-model `choice` contract | shipped |
 | A messaging triage (downstream, a private host's `inbound/triage.ts`) | "link to an existing thread or open a new one" via a light LLM, a deterministic override that always wins, and a quarantined projection of the message | shipped |
 
 They converged on the same ideas (typed questions, probabilities, a
@@ -97,7 +97,7 @@ another.
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be
 interpreted as described in RFC 2119. Canonical JSON and digests use the
-canonicalisation of [AIP-62](/docs/aip-62) §The attestation.
+canonicalisation of [AIP-62](/docs/aip-62) §The attestation, except for the rules-pack digest (§10).
 
 ### 1. Questions
 
@@ -158,7 +158,7 @@ compute all three on one distribution path. A judge that only implements
 #### 1.2 Pick rule and confidence
 
 The engine, not the judge, turns a distribution into a `value` and a
-`confidence`. A judge MAY return a `confidence` of its own (Jev does);
+`confidence`. A judge MAY return a `confidence` of its own;
 the engine records it in the trace as `judgeConfidence` and MUST NOT use
 it to decide.
 
@@ -202,7 +202,7 @@ it.
 ```ts
 type JudgeKind = "rules" | "typed" | "llm" | "human"
 type Exposure = "local" | "first-party" | "third-party"
-type Calibration = "exact" | "native" | "sampled" | "self-reported"
+type Calibration = "heuristic" | "exact" | "native" | "sampled" | "self-reported"
 
 interface Judge {
   id: string
@@ -220,11 +220,17 @@ interface JudgeContext {
   signal: AbortSignal
 }
 
+interface RuleMatch {
+  id: string
+  version: string
+  family: "structural" | "semantic"
+}
+
 interface Cost { usd?: number; tokensIn?: number; tokensOut?: number; quotaUnits?: number }
 
 type JudgeAnswer =
   | { status: "answered"; probabilities: Probabilities; calibration: Calibration;
-      judgeConfidence?: number; cost?: Cost; latencyMs: number }
+      judgeConfidence?: number; rule?: RuleMatch; cost?: Cost; latencyMs: number }
   | { status: "abstained"; reason: AbstainReason; detail?: string; cost?: Cost; latencyMs: number }
 
 type AbstainReason =
@@ -236,8 +242,8 @@ type AbstainReason =
   | "budget-exhausted"  // engine-set: the ladder's budget would be exceeded (§7)
   | "invalid-input"     // the input does not fit the question (e.g. optionsFrom)
   | "no-match"          // rules judge: no rule applies
-  | "unavailable"       // network, quota, 5xx, timeout
-  | "configuration-error" // the judge cannot run as configured (unknown model, missing setting); not transient (§7)
+  | "unavailable"       // network, temporary rate limits, 5xx, timeout
+  | "configuration-error" // engine or judge: the judge cannot run as configured (§7)
   | "invalid-output"    // the answer failed validation
   | "self-reported"     // engine-set: calibration is self-reported and the rung does not allow it
   | "declined"          // human judge: answered "I don't know"
@@ -254,8 +260,8 @@ came from. A judge MUST NOT claim a tag it did not earn.
 
 | Kind | Tag | Source |
 |---|---|---|
-| `rules` | `exact` | A matching rule returns a distribution. A rule MAY return probability 1 for one option, or a declared distribution (for example from a signal score: two of three signals is not certainty). No match abstains with `no-match`. |
-| `typed` | `native` | The model's own output distribution (Jev, a reranker, an NLI model, an embedding with a classifier head). |
+| `rules` | `exact` or `heuristic` | Structural matches use `exact`. Semantic matches use `heuristic` and do not enter calibration metrics (§8). A matching rule returns a distribution and, for a rules pack, its rule identity. No match abstains with `no-match`. |
+| `typed` | `native` | The model's own output distribution (a reranker, an NLI model, an embedding with a classifier head). |
 | `llm` | `native` | Token log-probabilities of each full option key, summed over the key's tokenisation and renormalised over the options. Only valid when the provider exposes logprobs under the constrained output used. |
 | `llm` | `sampled` | `k >= 3` samples with temperature > 0 (or the provider's equivalent diversity control); probabilities are vote frequencies. If all `k` samples are byte-identical in their raw output, the answer is `invalid-output` (deterministic decoding, not agreement). |
 | `llm` | `self-reported` | One sample whose probabilities the model wrote. Permitted only when the rung sets `allowSelfReported: true`; otherwise the engine records the answer and abstains with `self-reported`. Metrics (§8) MUST report self-reported rungs separately. |
@@ -297,11 +303,13 @@ interface Rung {
 rungs in order, skipping `verify` rungs. For each rung:
 
 1. If the judge's circuit is open or the budget would be exceeded,
-   record the engine reason and continue.
+   record the engine reason and continue. Preserve the cause of an open circuit (§7).
 2. If the question's form is not in the judge's `forms`, record
    `unsupported-form` and continue.
 3. Resolve the judge (a `role:` reference is re-resolved now, not only at
-   load). If its `exposure` exceeds the rung's `maxExposure`, record
+   load). If resolution fails, the engine records `configuration-error`
+   and applies §7 to the unresolved registry id or role reference. If its
+   `exposure` exceeds the rung's `maxExposure`, record
    `policy-denied` and continue.
 4. Build the rung's projection. On failure record `projection-denied` and
    continue.
@@ -320,7 +328,8 @@ decided, the decision is the **fallback**:
 - for `ordinal`: the highest of the declared `fallback`, the current
   lower bound, and every conservative pick recorded by an answered rung
   (including below-threshold ones), with `decidedBy: "fallback"`;
-- for `choice`: the declared `fallback`;
+- for `choice`: the declared `fallback`, or `status: "undecided"`
+  for a profile-generated ladder without a fallback (§10);
 - for `probability`: `status: "undecided"` unless a `fallback` boolean is
   declared.
 
@@ -357,6 +366,7 @@ floor:
 
 ```ts
 interface Decision {
+  rulesPacks?: { id: string; version: string; digest: string }[]
   decisionId: string
   spec: { id: string; version: string; digest: string }
   inputDigest: string
@@ -379,6 +389,8 @@ interface RungTrace {
   projection: string
   status: "answered" | "abstained" | "skipped"   // skipped: not called (after the decision, or decision ended earlier)
   reason?: AbstainReason
+  circuitCause?: "configuration-error" | "unavailable"
+  rule?: RuleMatch                  // matched rules-pack rule
   result?: Result                  // the rung's own pick, also kept when below threshold
   confidence?: number
   judgeConfidence?: number
@@ -459,22 +471,23 @@ projections:
 **The 2026-12-18 health amendment.** A judge fails in one of three ways,
 and a host MUST keep them apart:
 
-1. **Load error.** A `rules` judge whose rules pack (§10) cannot be
-   loaded (missing file, invalid content, digest mismatch) is not
-   registered. If a valid pack was loaded before, that one stays in
-   service. A pack that is half loaded does not exist. The host MUST
-   raise an alert either way.
-2. **Configuration error.** At run time, a judge that cannot run as
-   configured (unknown model, missing or invalid setting, missing or denied
-   credentials) abstains with `configuration-error`. The judge's circuit
-   opens on the first such answer, not after `N`. No probe closes that
-   circuit and no cool-down expires it: only a change of the judge's
-   configuration does, after which the host resets it. The host MUST
-   raise an alert.
-3. **Transient failure.** `unavailable` (network, quota, 5xx, timeout)
-   keeps the behaviour described above: the circuit opens after `N`
-   consecutive answers and one probe call after the cool-down closes it
-   on success.
+1. **Load error.** A missing, invalid or mismatched pack MUST raise an
+   alert. On initial load without a valid pack, its judge is absent and
+   each dependent manifest fails validation (§9). The host MUST NOT
+   substitute a default ladder. On failed reload, dependent decisions
+   continue using the last valid pack without changing its identity.
+2. **Configuration error.** A judge that cannot run as configured (for
+   example, a judge without a key, an unknown model, or a hard account
+   quota requiring operator action) abstains with `configuration-error`.
+   The engine sets the same reason when judge resolution fails (§3).
+   The first such result opens the circuit and MUST raise an alert. The
+   host MUST reset it when it observes a relevant change in resolved
+   configuration, including a new credential at the same reference.
+   A timer alone does not reset it. Subsequent `circuit-open` traces MUST
+   carry `circuitCause: "configuration-error"`.
+3. **Transient failure.** `unavailable` follows the cool-down above.
+   Subsequent `circuit-open` traces MUST carry
+   `circuitCause: "unavailable"`.
 
 ### 8. Execution modes, records, labels, audits
 
@@ -582,7 +595,9 @@ is validated before it ships.
 MUST also be reported per rule id and per rule family (`structural` or
 `semantic`, §10). Rules of family `semantic` are indicators, not exact
 matches: they MUST NOT enter calibration metrics, and their accuracy is
-reported on their own.
+reported on their own. Use the rule identity on the rung trace (§5).
+Health metrics MUST count configuration and transient circuit openings
+separately by their recorded cause.
 
 ### 9. The DECISION.md manifest
 
@@ -601,7 +616,7 @@ frontmatter. The body is free documentation.
 | `floor` | FloorRule[] (§4) | no | |
 | `direction` | `"any" \| "upgrade-only"` | no, default `any` | `ordinal` only. |
 | `pick` | `"conservative" \| "argmax"` | no, default `conservative` | `ordinal` only (§1.2). `argmax` trades recall for fewer heavy outcomes; the floor still applies. |
-| `fallback` | option key, level, sentinel, or boolean | yes for `choice` and `ordinal` | |
+| `fallback` | option key, level, sentinel, or boolean | yes for manifest `choice` and `ordinal` | |
 | `fallbackIsSafe` | boolean | see rule below | Author's statement that the fallback is acceptable on a full outage. |
 | `projections` | map (§6) | no | |
 | `shadow` | boolean | no, default false | |
@@ -636,7 +651,7 @@ registry entry:
 
 ```ts
 interface JudgeEntry {
-  id: string                         // "jev", "gate-rules", "owner"
+  id: string                         // "typed-model", "gate-rules", "owner"
   kind: JudgeKind
   forms: QuestionForm[]
   exposure: Exposure                 // derived for llm judges, declared otherwise
@@ -648,28 +663,37 @@ interface JudgeEntry {
 endpoint and credentials reference. `human` judges name a delivery channel
 and the principal allowed to answer.
 
-**The 2026-12-18 rules-pack amendment.** The rules file of a `rules` judge
-is a rules pack: a manifest (pack id, pack version, digest), one file per
-rule carrying at least a rule id, a rule version and a `family`
-(`structural` or `semantic`), pattern files holding one pattern per line,
-and test cases. A `structural` rule matches facts exactly. A `semantic`
-rule fires only when a declared minimum number of concordant signals is
-met, and annotates below that minimum. The pack digest follows its own
-recipe, `guardpoint.rules-digest/v1`, rather than the canonicalisation of
-[AIP-62](/docs/aip-62) that other digests use. A decision answered by a
-`rules` judge cites the pack's id, version and digest in its record.
+**The 2026-12-18 rules-pack amendment.** A rules pack contains a
+manifest with id, version and digest, rule files with id, version and
+family, and pattern files. A structural rule matches facts exactly.
+A semantic rule fires after its declared minimum of concordant signals.
+Below the minimum it does not answer. How the host reports partial
+signals and runs pack test cases is defined by the profile.
 
-The pack format and the digest recipe are defined by the guardpoint
-profile in the code repository (`@agentproto/guardpoint`, see
-https://github.com/agentproto/ts/tree/main/packages/guardpoint), not in
-this AIP. This paragraph is their normative anchor.
+A rules-pack answer MUST identify the matched rule (§2). The engine
+MUST copy that identity into the rung trace and include the id, version
+and digest of each pack that answered in `Decision.rulesPacks` (§5).
+This applies to each answered rung, including answers below threshold.
+
+The [guardpoint profile](https://github.com/agentproto/ts/tree/main/packages/guardpoint)
+defines the pack format and the frozen digest algorithm
+`guardpoint.rules-digest/v1`. Changes to the algorithm require a new
+version marker. These packs supply rules to a workspace-local registry
+entry and are located by workspace path. AIP-62 review packs serve
+review policy and have their own reference and digest contract pending
+a common PACK AIP.
+
+For a profile-generated choice ladder, the profile defines the
+question, its default options and whether to declare a fallback.
+Without a fallback the outcome is undecided if no rung decides.
+Declared fallbacks still require the safety statement in §9.
 
 **Roles.** `role:` references resolve `llm` judges only: the role names
 a model, the host wraps it as an `llm` judge with its configured
 calibration method, and derives `exposure` from the model's provider.
 Hosts SHOULD use the role name `decision.<spec-id>.<rung-name>` and fall
 back to `decision.default`. `typed`, `rules` and `human` judges are
-referenced by registry id; swapping Jev for a local head is a registry
+referenced by registry id; swapping a remote model for a local head is a registry
 change, not a role change.
 
 ### 11. Host surface
@@ -688,7 +712,7 @@ change, not a role change.
 
 The push gate decides a git range's review tier. The input carries
 precomputed facts (`files`, `paths`, `counts`, `signals`, `extensions`,
-`addedLines`). Rules bound the answer, Jev and then an LLM on a
+`addedLines`). Rules bound the answer, a typed model and then an LLM on a
 first-party subscription sees the same excerpts.
 
 ```yaml
@@ -709,7 +733,7 @@ floor:
   - { when: { anyPath: { path: "/paths", glob: ["**/migrations/**", "**/billing/**", ".github/workflows/**", "**/REVIEW.md"] } }, min: deep }
 ladder:
   - { name: rules,  judge: gate-rules, mode: bound }
-  - { name: jev,    judge: jev, projection: excerpts, maxExposure: third-party, minConfidence: 0.85, escalateOnDoubt: true }
+  - { name: typed-model,    judge: typed-model, projection: excerpts, maxExposure: third-party, minConfidence: 0.85, escalateOnDoubt: true }
   - { name: llm,    judge: "role:decision.review-range.llm", projection: excerpts, maxExposure: first-party, allowSelfReported: true }
 direction: upgrade-only
 fallback: standard
@@ -799,9 +823,8 @@ bounded evidence collection, and the reusable decision primitive) now lives
 in [`@agentproto/decision`](https://github.com/agentproto/ts/tree/main/packages/decision),
 extracted from the session steward workflows
 (`packages/apps/session-steward/.agentproto/workflows/session-steward/actions.mjs`,
-`two-step.mjs`, `docs/cli/verbs/steward.md`), the Jev client
-(`packages/runtime/src/jev-client.ts`, `choice` only, never throws,
-bounded retries), and model slots (`packages/runtime/src/model-roles.ts`).
+`two-step.mjs`, `docs/cli/verbs/steward.md`), a typed-model client
+(`choice` only, never throws, bounded retries), and model slots (`packages/runtime/src/model-roles.ts`).
 
 Known gaps the implementation must close: the runtime has no raw
 structured-output model call and no logprob access (its LLM judging runs
@@ -878,7 +901,7 @@ three amendments, each filed and reviewed separately:
 2. Should `bound` also exist for `choice` questions with a declared
    partial order between options?
 3. Is the circuit-breaker default (3 failures, 60 s) right for judges
-   like Jev whose own client already retries?
+   whose own client already retries?
 4. Should the conservative pick's quantile be configurable separately
    from `minConfidence`?
 
@@ -887,9 +910,3 @@ three amendments, each filed and reviewed separately:
 - [AIP-15 WORKFLOW](/docs/aip-15), [AIP-57 MODEL-ROUTING](/docs/aip-57),
   [AIP-62 REVIEW](/docs/aip-62), [AIP-7 GOVERNANCE](/docs/aip-7),
   [AIP-61 INFERENCE-ENDPOINT](/docs/aip-61), [AIP-16 IO](/docs/aip-16).
-
-## Revision history
-
-| Version | Date | Change |
-|---|---|---|
-| Draft amendment | 2026-12-18 | §2 and §7: `configuration-error` and the three kinds of judge failure (load error, configuration error, transient failure). §8: metrics per rule id and per rule family. §10: the rules file of a `rules` judge is a rules pack, defined by the guardpoint profile in the code repository. |
