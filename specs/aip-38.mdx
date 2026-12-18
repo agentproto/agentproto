@@ -401,6 +401,30 @@ interface PolicyDecisionRecord {
 
 This record is what audit consumers ingest, not raw POLICY.md.
 
+### Audit records for combined evaluations (added 2026-12-18)
+
+> **Draft AIP-38 amendment** (2026-12-18). *Normative identifiers
+> (field names, literals, reason strings) are English and final.*
+
+**Problem.** A call that requires several policy evaluations needs an
+audit record that identifies which scope and approval floor each used.
+This amendment adds optional fields to `PolicyDecisionRecord`:
+
+```ts
+interface PolicyDecisionRecord {
+  scope?:      string
+  riskLevel?:  0 | 1 | 2 | 3
+  approvalClass?: "auto" | "always" | "on-mutate" | `policy:${string}`
+}
+```
+
+An action contract may require several policy evaluations for one
+invocation, as with `message:send` in [AIP-39](/docs/aip-39). The host
+MUST require every specified evaluation to allow before invoking the
+action. For each outbound message evaluation, the host MUST record the
+requested scope, applied risk level and applied approval class in
+`scope`, `riskLevel` and `approvalClass`.
+
 ### Explicit deny (added 2026-10-23)
 
 > **Draft AIP-38 amendment** (2026-10-23). *Normative identifiers

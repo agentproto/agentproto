@@ -481,6 +481,70 @@ action a reaction may target. As with the other runtime actions, the
 table is not a permission: the effective decision is an AIP-38 policy
 evaluation.
 
+### Standard outbound message action (added 2026-12-18)
+
+> **Draft AIP-39 amendment** (2026-12-18). *Normative identifiers
+> (field names, literals, reason strings) are English and final.*
+
+`message:send` sends a message outside the host's own sessions.
+`session:message` continues to address another session's inbox.
+
+| id | library entry | category | target_kind | mutates | risk_level | approval | semantics |
+|---|---|---|---|---|---|---|---|
+| `message:send` | `@agentproto/actions/standard/message-send` | `runtime` | `message` | `["message:outbound"]` | 2 | `auto` | Send a message outside the host's own sessions. |
+
+**Targets and evaluation.** The host MUST classify the audience using
+metadata from the operator-configured transport registry and its trusted
+transport implementation. Caller claims cannot establish an audience
+classification. Evaluate `owner` for the host owner,
+`third-party:<id>` for any other identified recipient, and `public`
+for a publication accessible to an unrestricted audience, including
+an unlisted link accessible to anyone who has it. For multiple
+recipients, evaluate each recipient. The host MUST enforce a finite
+evaluation limit per send and MUST refuse the send if that limit would
+be exceeded or any required evaluation cannot complete. For a known
+audience and a named transport, also evaluate `transport:<name>`. All evaluations MUST
+allow before the host sends, as with `session:control` and its implied
+spawn evaluations. A transport grant alone cannot authorize a send to
+a known recipient or to a known public audience. If the audience
+cannot be classified, require a named transport, evaluate it at the
+stricter floor, and record that the audience was unknown. When policies
+distinguish public destinations, use
+destination-specific transport registrations. The transport evaluation
+still accompanies the audience evaluation.
+
+**Mandatory floors.** Risk 2 reflects the external side effect of a
+send. The host MUST apply risk 3 and `approval: always` to third-party,
+public and unknown audiences. A host MAY use
+`approval: policy:<ref>` naming an [AIP-38](/docs/aip-38) policy if
+that policy requires human approval for the send. The host MUST refuse
+to use a policy reference that cannot guarantee this floor. A
+required transport evaluation cannot reduce that protection. The `auto` floor applies
+only to the owner and to transports the operator explicitly marks as
+owner-read on their registry entries, where no stricter audience
+classification applies. The host MUST apply the stricter floor to
+transport evaluations without that operator declaration. A transport
+name, sender field, previous send, or caller claim cannot establish the
+exemption. Record the scope, applied risk and approval class of each
+evaluation in the AIP-38 policy decision record. The host MAY
+raise these floors.
+
+**Optional scope.** Grants MAY name `owner`, `public`,
+`third-party:<id>`, `third-party:<prefix>*`, `transport:<name>`, or
+`transport:<prefix>*`. A typed prefix with an empty value
+(`third-party:*` or `transport:*`) matches nothing.
+
+**Audit and content.** The action declares `fires_events:
+["message:sent"]`, a namespaced [AIP-37](/docs/aip-37) event emitted
+after the transport confirms the send. The transport owns the message
+format. Content review is a separate step, as discussed in
+[AIP-62](/docs/aip-62) §Open questions.
+
+Permission for a specific send comes from all required AIP-38
+evaluations. This entry uses the public action library namespace. A separate
+library-wide migration will update the existing standard entries and
+the §Action libraries `WORKSPACE.md` example together.
+
 ## Composition pattern (`inline | ref | file`)
 
 Like every composable block in the AIP series, ACTION refs accept
@@ -736,6 +800,13 @@ this library declared it; a host that already reserves compaction to the
 operator keeps doing so, and the declaration only gives the id a home. A
 host that adopts the entries SHOULD map any ad-hoc rule about who may
 checkpoint, compact or archive a session onto grants on these ids.
+
+### Outbound message compatibility (2026-12-18, draft)
+
+`message:send` adds an outbound action. Existing action ids and
+`session:message` retain their meaning. Adopt the recipient and
+transport evaluations together when migrating an existing outbound
+transport.
 
 ## Security considerations
 
