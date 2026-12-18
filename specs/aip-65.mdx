@@ -237,6 +237,7 @@ type AbstainReason =
   | "invalid-input"     // the input does not fit the question (e.g. optionsFrom)
   | "no-match"          // rules judge: no rule applies
   | "unavailable"       // network, quota, 5xx, timeout, missing credentials
+  | "configuration-error" // the judge cannot run as configured (unknown model, missing setting); not transient (§7)
   | "invalid-output"    // the answer failed validation
   | "self-reported"     // engine-set: calibration is self-reported and the rung does not allow it
   | "declined"          // human judge: answered "I don't know"
@@ -455,6 +456,26 @@ projections:
   within the TTL, recording `decidedBy` of the original and
   `cachedFrom: <decisionId>`.
 
+**The 2026-12-18 health amendment.** A judge fails in one of three ways,
+and a host MUST keep them apart:
+
+1. **Load error.** A `rules` judge whose rules pack (§10) cannot be
+   loaded (missing file, invalid content, digest mismatch) is not
+   registered. If a valid pack was loaded before, that one stays in
+   service. A pack that is half loaded does not exist. The host MUST
+   raise an alert either way.
+2. **Configuration error.** At run time, a judge that cannot run as
+   configured (unknown model, missing or invalid setting, denied
+   credential) abstains with `configuration-error`. The judge's circuit
+   opens on the first such answer, not after `N`. No probe closes that
+   circuit and no cool-down expires it: only a change of the judge's
+   configuration does, after which the host resets it. The host MUST
+   raise an alert.
+3. **Transient failure.** `unavailable` (network, quota, 5xx, timeout)
+   keeps the behaviour described above: the circuit opens after `N`
+   consecutive answers and one probe call after the cool-down closes it
+   on success.
+
 ### 8. Execution modes, records, labels, audits
 
 **Synchronous.** A ladder without a `human` rung is a function call.
@@ -557,6 +578,12 @@ and cost percentiles. It runs on the log (`since`, `until`) or on a
 labelled dataset file (`dataset`), the latter being how a manifest change
 is validated before it ships.
 
+**The 2026-12-18 rule metrics amendment.** For a `rules` judge, metrics
+MUST also be reported per rule id and per rule family (`structural` or
+`semantic`, §10). Rules of family `semantic` are indicators, not exact
+matches: they MUST NOT enter calibration metrics, and their accuracy is
+reported on their own.
+
 ### 9. The DECISION.md manifest
 
 A decision spec is a `DECISION.md` file with `kind: decision` in its
@@ -617,10 +644,25 @@ interface JudgeEntry {
 }
 ```
 
-`rules` judges load their rules from `config` (a rules file in the
-workspace). `typed` judges name an endpoint and credentials reference.
-`human` judges name a delivery channel and the principal allowed to
-answer.
+`rules` judges load their rules from `config`. `typed` judges name an
+endpoint and credentials reference. `human` judges name a delivery channel
+and the principal allowed to answer.
+
+**The 2026-12-18 rules-pack amendment.** The rules file of a `rules` judge
+is a rules pack: a manifest (pack id, pack version, digest), one file per
+rule carrying at least a rule id, a rule version and a `family`
+(`structural` or `semantic`), pattern files holding one pattern per line,
+and test cases. A `structural` rule matches facts exactly. A `semantic`
+rule fires only when a declared minimum number of concordant signals is
+met, and annotates below that minimum. The pack digest follows its own
+recipe, `guardpoint.rules-digest/v1`, rather than the canonicalisation of
+[AIP-62](/docs/aip-62) that other digests use. A decision answered by a
+`rules` judge cites the pack's id, version and digest in its record.
+
+The pack format and the digest recipe are defined by the guardpoint
+profile in the code repository (`@agentproto/guardpoint`, see
+https://github.com/agentproto/ts/tree/main/packages/guardpoint), not in
+this AIP. This paragraph is their normative anchor.
 
 **Roles.** `role:` references resolve `llm` judges only: the role names
 a model, the host wraps it as an `llm` judge with its configured
@@ -845,3 +887,9 @@ three amendments, each filed and reviewed separately:
 - [AIP-15 WORKFLOW](/docs/aip-15), [AIP-57 MODEL-ROUTING](/docs/aip-57),
   [AIP-62 REVIEW](/docs/aip-62), [AIP-7 GOVERNANCE](/docs/aip-7),
   [AIP-61 INFERENCE-ENDPOINT](/docs/aip-61), [AIP-16 IO](/docs/aip-16).
+
+## Revision history
+
+| Version | Date | Change |
+|---|---|---|
+| Draft amendment | 2026-12-18 | §2 and §7: `configuration-error` and the three kinds of judge failure (load error, configuration error, transient failure). §8: metrics per rule id and per rule family. §10: the rules file of a `rules` judge is a rules pack, defined by the guardpoint profile in the code repository. |
