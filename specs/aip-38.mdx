@@ -389,6 +389,9 @@ interface PolicyDecisionRecord {
   reason:      "no-grant" | "condition-failed" | "requirement-failed" | "limit-exceeded" | "explicit-revoke" | "explicit-deny" | "resource-policy-unavailable" | "ttl-expired" | "matched-grant"
   principal:   IdentityRef
   action:      ActionRef
+  scope?:      string
+  riskLevel?:  0 | 1 | 2 | 3
+  approvalClass?: "auto" | "always" | "on-mutate" | `policy:${string}`
   grantId?:    string
   policyChain: Array<{
     source: "inline" | { ref: string } | { file: string }
@@ -400,6 +403,13 @@ interface PolicyDecisionRecord {
 ```
 
 This record is what audit consumers ingest, not raw POLICY.md.
+
+An action contract may require several policy evaluations for one
+invocation, as with `message:send` in [AIP-39](/docs/aip-39). The host
+MUST require every specified evaluation to allow before invoking the
+action. For each outbound message evaluation, the host MUST record the
+requested scope, applied risk level and applied approval class in
+`scope`, `riskLevel` and `approvalClass`.
 
 ### Explicit deny (added 2026-10-23)
 
