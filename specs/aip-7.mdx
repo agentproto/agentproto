@@ -384,6 +384,10 @@ pinned payload beside it at `<scope>/approvals/<id>/payload.json`.
 | `decision` | when decided | `{ decision, channel, decidedAt, signaturePath? }`. `decision` is `approved` or `denied`. `signaturePath` is present only on an approve. |
 | `consumedAt` | when consumed | RFC 3339 timestamp of the consume. |
 | `taskId`, `appId` | no | Correlation ids. The host records them verbatim; this AIP gives them no other meaning. |
+| `decisionSpec` | no | Present only when the setting that opened this request named a decision: `{ id, version, digest, decisionId }` of the [AIP-65](/docs/aip-65) manifest and of its run. Routing and policy metadata, not covered by `payloadHash`. |
+| `pendingRung` | no | Present only under a decision: the name of the rung awaiting a reply. |
+| `approverOperator` | no | Present only on an `agent` request opened for a rung `operator://<ref>`: that reference. |
+| `approverSession` | no | Present only on an `agent` request opened for a `supervisor` rung: the id of the parent session. |
 
 ### Payload pinning and canonicalisation
 
@@ -1703,8 +1707,8 @@ approval. A host that does not implement this amendment stays conforming to
 This amendment (version 1.4.0) lets an operator name a **decision**
 ([AIP-65](/docs/aip-65)) as the approver of a target. The decision is
 an ordered ladder of judges: a guard made of rules, then a model,
-an agent or a human. Each rung answers only when it is certain and otherwise
-declines, so the first rung that is certain ends the approval, and a
+an agent or a human. Each rung answers only when it is certain and
+otherwise declines, so the first rung that is certain ends the approval, and a
 rung that declines hands over to the next one. A named agent, or the
 parent session of the requesting session, can be one of the rungs.
 
@@ -1736,7 +1740,7 @@ It references an [AIP-65](/docs/aip-65) manifest that meets
    creates, changes or removes it, and MUST NOT let a session choose
    the manifest its own call is decided by.
 3. **Recorded on the request.** When a request is opened, the host
-   copies onto the request one field, `decisionSpec`, holding the
+   records on the request the field `decisionSpec`, holding the
    manifest's `id`, `version` and `digest` and the `decisionId` of the
    run. It is not named `decision`: that field of a request is the
    verdict (§Record shape) and keeps its meaning. Like
@@ -1772,9 +1776,10 @@ departs from it:
     rules judge that answers a declared distribution, or a judge of
     family `semantic` (calibration `heuristic`), MUST NOT be a rung of
     an approval decision: an approximate rule never approves or
-    refuses a call on its own. A guard's verdicts are mapped to
-    `deny` or `approve` by the manifest's rules; a verdict they do
-    not map abstains (`no-match`) and is never read as approval.
+    refuses a call on its own. A guard rule answers one of the
+    question's two options by name, `deny` or `approve`; a rule that
+    matches nothing abstains with `no-match`, which is never read as
+    approval.
   - **model**: a `typed` or `llm` judge, under AIP-65's calibration
     and exposure rules.
   - **principal**: a `human` judge, or an `agent` judge named
@@ -1783,7 +1788,8 @@ departs from it:
 A floor `set` is allowed: it is a rule the operator wrote on the call,
 and counts as certain. The input of the decision is built by the host
 and contains the target, the requester's identity, and the preview the
-request would show: bounded and redacted as §Preview requires. The
+request would show, bounded and redacted to the same rules as
+§Preview shape and presentation preference. The
 manifest's projections and exposure limits apply to it as to any
 decision.
 
@@ -1808,8 +1814,9 @@ When a call needs approval and the setting names a decision:
    is never `any`. An `agent` request names who answers:
    `approverOperator` for a rung `operator://<ref>`, and
    `approverSession`, the id of the parent session, for a rung
-   `supervisor`. The request carries `decisionSpec` and `pendingRung`, the name of
-   the rung awaiting a reply. Its `expiresAt` is the earlier of its own expiry
+   `supervisor`. The request carries `decisionSpec` and `pendingRung`,
+   the name of the rung awaiting a reply. Its `expiresAt` is the earlier
+   of its own expiry
    and the rung's `timeoutMs`. Delivery follows `approver` as today:
    the human channels, the sessions of the named operator, or the
    parent session. A human is not announced while an `agent` rung is
@@ -1826,7 +1833,10 @@ When a call needs approval and the setting names a decision:
    rung abstains with `unavailable`.
 5. **No self-approval.** A session MUST NOT decide, or decline, a
    request it opened, whether or not the request names an operator.
-   The engine refuses with `not_delegated`. This closes the rule of
+   The engine refuses with `not_delegated`. Where the request carries a
+   `decisionSpec`, the same refusal is the rung's abstention: the rung
+   is recorded as `policy-denied` and the decision continues with the
+   next rung, as AIP-65 §Principal rungs says. This closes the rule of
    §The delegated decision: `decideByDelegate`, which today checks the
    requesting session only when the request names an operator.
 6. **The answer.** A principal answers through the request: a human
@@ -1853,6 +1863,16 @@ When a call needs approval and the setting names a decision:
    the same rung. Nothing becomes `auto`, `bypass`, or a different
    approver.
 
+**One more verdict.** §The delegated decision gains `decline` beside
+`approve` and `deny`. `decideByDelegate(id, caller, verdict, reason?)`
+accepts it under the same admission checks as the two others: only for a
+request whose `approver` is `agent` or `any`, only for a caller holding
+an `approval:decide` delegation covering the target, and never for a
+request the caller opened. A `decline` records no `decision` field and no
+signature: it appends the audit event `approval.declined`, cancels the
+request with the reason `escalated`, and resumes the decision as rule 7
+of this amendment says.
+
 The guarantees of the 2026-12-14 amendment are unchanged for each
 request: one decision per `approvalId`, the first decision wins, and
 a delegated decision is never recorded as a human's. The request that
@@ -1863,7 +1883,7 @@ carries the decision is the one a consumer `consume`s.
 | Setting | Equal ladder |
 |---|---|
 | `approve`, `approver: human` | one `human` rung |
-| `approve`, `approver: agent` | one `agent` rung that any delegated operator may answer, with no agent named |
+| `approve`, `approver: agent` | no ladder: any identity holding an `approval:decide` delegation for the target answers, as §The delegated decision states. A decision adds a guard, a model or a named agent before that answer arrives. |
 | `approve` with a decision | the ladder the manifest declares |
 
 ### Example
@@ -1910,12 +1930,15 @@ if the owner does not answer within a day, the call is refused.
 
 `decision` on a setting and `decisionSpec` on a request are optional.
 A host that does not implement this amendment ignores the setting's
-`decision` and resolves the line to `approve` with `approver: human`,
-which asks more, never less. An older reader of a request that carries
+`decision` and resolves the line to `approve` with `approver: human`. It
+asks a human where the ladder might have approved alone, and it lets a
+human approve what a guard rung would have refused: a guard's refusal is
+part of the ladder, and a host without the ladder has none to run. An
+older reader of a request that carries
 `decisionSpec` ignores the field. The verdict `decline`, the reason
 `escalated`, the audit event `approval.declined` and the field
-`approverSession` and `pendingRung` are new; an older reader treats a request cancelled
-with an unknown reason as cancelled.
+`approverSession` and `pendingRung` are new; an older reader treats a
+request cancelled with an unknown reason as cancelled.
 
 ## Rationale
 
