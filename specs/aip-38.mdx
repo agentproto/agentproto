@@ -11,8 +11,8 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/38
 layer: primitives
 package: "@agentproto/policy"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/policy
-version: 1.0.0
-updated: 2026-12-11
+version: 1.1.0
+updated: 2026-12-19
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-11
 | AIP | 38 |
 | Title | POLICY (policy/v1): composable policy block |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Domain | policy.sh |
 | Requires | [AIP-7](/docs/aip-7) (governance), [AIP-23](/docs/aip-23) (IDENTITY-ref), [AIP-54](/docs/aip-54) (REF), [AIP-39](/docs/aip-39) (ACTION) |
@@ -582,6 +582,130 @@ delegation and spawn: a child policy can narrow, never widen. Hosts
 MUST evaluate the ceiling before creating the nested principal, not
 rely on the child to enforce it.
 
+### Agent loans (added 2026-12-18, draft)
+
+Today a grant is written by the operator, or issued by a mandate a
+human approved ([AIP-82](/docs/aip-82)). This amendment adds one more
+way a grant comes to exist, and bounds it: a **loan**, a grant an agent
+writes out of a right it holds, to an agent it may launch. A loan is
+always narrower and shorter than what its lender holds, it is checked
+again at every use, and it is revocable. It is the only grant a tool
+a model can call writes.
+
+A loan has the shape of a Grant (§Grant schema) with these differences:
+`ttl_seconds`, `granted_at`, `granted_by` and `derived_from` are
+REQUIRED, `granted_by` is the lender, an `operator://<ref>` identity,
+and `derived_from` names the grant, or the loan, the loan is made out
+of. Loans live in a **loan store** the host owns, apart from every
+policy: a loan is never written to a POLICY or to an operator-owned
+configuration key. A host that does not implement this amendment never
+reads the loan store, so it grants nothing from it.
+
+```yaml
+loans:
+  - id: "loan_7f3a"
+    principal: "session://s_01HQ8"                   # the borrower
+    actions:
+      - { action: "tool:invoke", scope: "calendar/create_event" }
+    ttl_seconds: 3600
+    granted_at: "2026-12-18T23:30:00Z"
+    granted_by: "operator://coordinator"             # the lender
+    derived_from: "grant_2c91"
+```
+
+Rules:
+
+1. **Lender.** The lender is a live session. The loan names it by the
+   operator identity the host launched it with ([AIP-9](/docs/aip-9),
+   `operator://<ref>`), which no tool the model can call changes. The
+   host derives it from the session and never from an argument.
+   `session-label://` never names a lender.
+2. **Borrower.** `principal` MUST be `session://<id>` or
+   `operator://<ref>`. It MUST NOT be `*`, `session-label://`,
+   `group://`, `role://` or `user://`: a loan goes to agents the host
+   can name. The borrower MUST be an agent the lender may spawn
+   (`delegates_to`, [AIP-46](/docs/aip-46)) or a live session the
+   lender launched. A host MAY let the operator name further
+   borrowers for an agent. A loan to a child the lender launched MUST
+   name that child by `session://<id>`: under AIP-46 §Operator binding
+   a child carries its parent's operator or none, so
+   `operator://<ref>` would cover every session of that operator, the
+   lender and its other children included. A loan that names
+   `operator://<ref>` covers every live and future session launched
+   with that operator.
+3. **Narrower only.** For each entry of `actions`, the lender MUST
+   hold, at the time of the loan, an `allow` grant that is neither
+   expired nor revoked, for the same action, whose `scope` covers the
+   entry's scope under §Scope matching: equal, or a scope ending in
+   `*` of which the entry's scope shares the prefix. An entry with a
+   scope of `*` alone is invalid. A typed scope the lender holds
+   (`label:`, `selector:`) is checked again at every use by rule 6. A
+   loan that fails this test is refused; it is never clipped to the
+   part that fits.
+4. **Shorter only.** The loan MUST expire no later than every grant or
+   loan it derives from, and no later than the maximum loan duration.
+   That maximum is 24 hours unless the operator's configuration sets
+   another value; a host that cannot find one applies 24 hours. A loan
+   that fails this test is refused, also when the grant it derives
+   from has no end.
+5. **Not loanable.** A loan MUST NOT cover:
+   - `approval:decide` ([AIP-7](/docs/aip-7) §A delegation is an
+     AIP-38 grant, rule 3, is unchanged: no tool a model can call
+     creates, changes or revokes a delegation);
+   - any action the operator declares not loanable.
+
+   A loan never changes a mode or an approver, and it is never an
+   answer to a held permission: a call made under a loan meets the
+   approval rule of the tool it calls, exactly as any other call of
+   that principal.
+6. **Ceiling at every use.** A request made under a loan is allowed
+   only if BOTH tests pass:
+   - **the loan chain.** The request is allowed for the borrower,
+     using the borrower's subject policy; and it is allowed when
+     re-evaluated with the lender as principal, using the lender's
+     subject policy and the lender's own conditions; and so on with
+     each `granted_by` up the chain, until it reaches a grant that no
+     agent issued;
+   - **the nesting chain.** The delegation ceiling above passes for
+     the borrower, as for any nested principal.
+
+   A refusal, an expiry or a revocation at any level of either chain
+   denies the request, also when the loan's own TTL has not run out.
+   The two chains differ as soon as the borrower is not the lender's
+   child; both are always run.
+7. **Loans from loans.** A borrower MAY lend from a loan, under the
+   same rules. Every such loan is walked to its root grant by rule 6.
+8. **Traced.** `granted_by` names the lender and `derived_from` the
+   right the loan is made out of. The creation, any change and the
+   revocation of a loan are audit events whose actor is the lender.
+   Each use under a loan is a policy decision record (§Audit +
+   governance integration) that names the loan used and the chain of
+   lenders up to the root grant. A loan derived from a mandate
+   ([AIP-82](/docs/aip-82)) is recorded in that mandate's registry of
+   uses.
+9. **Revocable.** The lender, any agent on the chain, and the
+   operator may revoke a loan at any time. A revocation takes effect
+   at the next evaluation. Revoking a grant, or letting it expire,
+   denies every use under the loans derived from it, through rule 6.
+10. **Fail closed.** When the loan store cannot be read, or a chain
+    cannot be walked to its root, the request is denied.
+
+#### The loan tool
+
+A host that implements loans exposes `grant_loan` and
+`grant_revoke_loan` to a model. `grant_loan` takes `principal`,
+`actions`, `ttl_seconds` and optional `conditions`; it derives the
+lender from the session, applies rules 2 to 5, and writes the loan to
+the loan store with `granted_by` set to the lender and `derived_from`
+set to the grant it was checked against. `grant_revoke_loan` revokes a
+loan the caller issued or stands on the chain of. Neither tool accepts
+`granted_by` or `derived_from` as an argument. A host exposes them only
+in the tool profiles that name them explicitly, never in a default
+profile, and MAY expose them to some agents only. Their stable refusal
+codes are `not-holder` (rule 3), `too-long` (rule 4), `not-loanable`
+(rule 5), `borrower-not-allowed` (rule 2) and `invalid-principal`. A
+refused loan writes nothing.
+
 ### Rolling limit windows and spend limits (added 2026-10-23)
 
 `Limit.per` only names a fixed unit (`second`, `minute`, `hour`, `day`).
@@ -744,6 +868,21 @@ unchanged and a policy that does not name `tool:invoke` is evaluated
 exactly as before. The schema adds no field; it only checks the shape
 of the `scope` of a `tool:invoke` grant.
 
+### The 2026-12-18 agent loan amendment (draft)
+
+A host that does not implement loans never reads the loan store, so it
+grants nothing from it and every pre-amendment policy evaluates exactly
+as before. The amendment adds no field to §Grant schema, changes no rule
+of §Scope matching or §Delegation ceiling, and adds no reason value to
+the decision record. The rule of [AIP-7](/docs/aip-7) §A delegation is
+an AIP-38 grant that no tool a model can call creates, changes or
+revokes a delegation is unchanged. Loans live apart from every policy:
+a loan is never written to a POLICY or to an operator-owned
+configuration key, and it is the only grant a tool a model can call
+writes. A host that implements loans exposes `grant_loan` and
+`grant_revoke_loan` only in tool profiles that name them explicitly,
+never in a default profile, and MAY expose them to some agents only.
+
 ## Security considerations
 
 POLICY.md is **declarative**: a malicious manifest can grant itself
@@ -763,6 +902,17 @@ The composition rule "most-restrictive wins" is a security floor.
 Hosts MUST NOT silently allow policies to relax stricter parents
 unless the parent explicitly opts into delegation.
 
+- **Agent loans (2026-12-18).** A loan is the one grant a tool a model
+  can call writes, and it cannot widen what the operator granted: it
+  is refused unless narrower and shorter than a grant the lender
+  holds, it expires within a bounded duration, it is re-evaluated up
+  its chain and against the nesting ceiling at every use, and a broken
+  link denies. It lives apart from policy, so a host that does not know
+  it grants nothing from it. A steered or compromised agent can
+  therefore only hand out part of what it already holds, to an agent
+  it may spawn, for a bounded time; the operator can revoke it and can
+  declare actions not loanable.
+
 ## Open questions
 
 1. **Policy versioning + delegation.** When `@acme/org-baseline@2.0.0`
@@ -775,6 +925,22 @@ unless the parent explicitly opts into delegation.
 
 3. **Policy mutation audit.** When POLICY.md is edited, who's allowed
    and who reviews? Recursive — POLICY governs POLICY edits.
+
+4. **What an agent may not loan.** The 2026-12-18 amendment excludes
+   `approval:decide` and every action the operator declares not loanable.
+   Should an effectful action class be excluded by default instead? A loan
+   never answers an approval, so the borrower meets the approval rule of
+   the tool it calls as any other caller does.
+
+5. **A borrower the lender does not launch.** A loan may name an agent the
+   lender may spawn, or a session it launched; a host MAY let the operator
+   name further borrowers. Should a peer borrower be allowed at all?
+
+6. **Loans from loans.** The amendment allows them, under the same rules
+   and with the same walk to the root grant. Is one hop enough?
+
+7. **Warning a human.** Creating a loan notifies nobody today. Should the
+   operator hear of a loan above some duration or scope?
 
 ## Reference Implementation
 
@@ -798,3 +964,4 @@ The reference implementation is [`@agentproto/policy`](https://github.com/agentp
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
+| 1.1.0 | 2026-12-19 | Agent loan amendment (draft): a loan, the one grant a tool a model can call writes, made out of a right its lender holds and kept in a loan store apart from every policy (`ttl_seconds`, `granted_at`, `granted_by`, `derived_from` REQUIRED); narrower only (each action and scope a grant the lender holds), shorter only (no later than every grant or loan it derives from, 24 hours by default), never `approval:decide` nor an action the operator declares not loanable; re-evaluated at every use up its chain and against the delegation ceiling, a broken link denying; revocable by the lender, any agent on the chain or the operator; every creation, change, use and revocation traced; `grant_loan` and `grant_revoke_loan` with stable refusal codes. Additive. Not yet implemented. |
