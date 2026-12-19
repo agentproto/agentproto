@@ -6,7 +6,7 @@ status: Draft
 type: Schema
 created: 2026-10-11
 author: Jeremy André <jeremy@agentik.net>
-requires: [1, 2, 15, 57]
+requires: [1, 2, 9, 15, 46, 57]
 layer: host
 package: "@agentproto/decision"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/decision
@@ -19,8 +19,8 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/decision
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Draft |
 | Type | Schema |
-| Requires | [AIP-1](/docs/aip-1) (process), [AIP-2](/docs/aip-2) (template), [AIP-15](/docs/aip-15) (WORKFLOW: the `decide` step and the `suspend` semantics a human rung relies on), [AIP-57](/docs/aip-57) (MODEL-ROUTING: an `llm` rung names its model through a role) |
-| Composes with | [AIP-62](/docs/aip-62) (REVIEW: a decision picks the review binding), [AIP-7](/docs/aip-7) (GOVERNANCE: the human rung's delivery channel), [AIP-61](/docs/aip-61) (INFERENCE-ENDPOINT: what "local" means for exposure classes), [AIP-16](/docs/aip-16) (IO: the reserved `extract` schema) |
+| Requires | [AIP-1](/docs/aip-1) (process), [AIP-2](/docs/aip-2) (template), [AIP-9](/docs/aip-9) (OPERATOR: the `operator://<ref>` identity an `agent` rung names), [AIP-15](/docs/aip-15) (WORKFLOW: the `decide` step and the `suspend` semantics a principal rung relies on), [AIP-46](/docs/aip-46) (SESSION: `parentSessionId`, which `supervisor` designates), [AIP-57](/docs/aip-57) (MODEL-ROUTING: an `llm` rung names its model through a role) |
+| Composes with | [AIP-62](/docs/aip-62) (REVIEW: a decision picks the review binding), [AIP-7](/docs/aip-7) (GOVERNANCE: the delivery and authentication channel of a principal rung, and the approval decision that reads this ladder), [AIP-61](/docs/aip-61) (INFERENCE-ENDPOINT: what "local" means for exposure classes), [AIP-16](/docs/aip-16) (IO: the reserved `extract` schema) |
 | Created | 2026-10-11 |
 | Package | `@agentproto/decision` (policy parser, evidence, decision primitive); `@agentproto/runtime` (escalation, profiles, tools); `@agentproto/workflow-runtime` (the `decide` step); `@agentproto/cli` (`agentproto decide`) |
 
@@ -200,7 +200,7 @@ it.
 ### 2. Judges
 
 ```ts
-type JudgeKind = "rules" | "typed" | "llm" | "human"
+type JudgeKind = "rules" | "typed" | "llm" | "human" | "agent"
 type Exposure = "local" | "first-party" | "third-party"
 type Calibration = "heuristic" | "exact" | "native" | "sampled" | "self-reported"
 
@@ -246,8 +246,8 @@ type AbstainReason =
   | "configuration-error" // engine or judge: the judge cannot run as configured (§7)
   | "invalid-output"    // the answer failed validation
   | "self-reported"     // engine-set: calibration is self-reported and the rung does not allow it
-  | "declined"          // human judge: answered "I don't know"
-  | "expired"           // human judge: no reply before the rung's deadline
+  | "declined"          // principal judge (human or agent): answered "I don't know"
+  | "expired"           // principal judge: no reply before the rung's deadline
 ```
 
 A Judge MUST NOT throw; every failure is an `abstained` answer. The
@@ -266,6 +266,7 @@ came from. A judge MUST NOT claim a tag it did not earn.
 | `llm` | `sampled` | `k >= 3` samples with temperature > 0 (or the provider's equivalent diversity control); probabilities are vote frequencies. If all `k` samples are byte-identical in their raw output, the answer is `invalid-output` (deterministic decoding, not agreement). |
 | `llm` | `self-reported` | One sample whose probabilities the model wrote. Permitted only when the rung sets `allowSelfReported: true`; otherwise the engine records the answer and abstains with `self-reported`. Metrics (§8) MUST report self-reported rungs separately. |
 | `human` | `exact` | A reply answers with probability 1; "I don't know" is `declined`; no reply is `expired`. |
+| `agent` | `exact` | A reply answers with probability 1, as a human's does; "I don't know" is `declined`; no reply is `expired`. The agent's own estimate of its certainty is never a probability the engine thresholds. |
 
 Only a rules judge answering from a semantic match may claim
 `heuristic`. That tag describes a decision derived from indicators.
@@ -275,12 +276,13 @@ Only a rules judge answering from a semantic match may claim
 ```ts
 interface Rung {
   name: string                    // unique within the manifest; used in records and roles
-  judge: string                   // a registry id (§10), or "role:<role>" for an llm judge
+  judge: string                   // a registry id (§10), "role:<role>" for an llm judge,
+                                  // or "operator://<ref>" | "supervisor" for an agent judge (§Principal rungs)
   mode?: "decide" | "bound" | "verify"   // default "decide"
   minConfidence?: number          // default: the manifest's minConfidence
   maxExposure?: Exposure          // default: the manifest's maxExposure, else "local"
   projection?: string             // a projection id (§6); default "full"
-  timeoutMs?: number              // default 30000; human rungs: the deadline, REQUIRED
+  timeoutMs?: number              // default 30000; principal rungs (human, agent): the deadline, REQUIRED
   allowSelfReported?: boolean     // default false
   escalateOnDoubt?: boolean       // ordinal only; default false
   verifyAbove?: number            // verify mode only (see below)
@@ -382,6 +384,7 @@ interface Decision {
   result?: Result                  // present when decided
   confidence?: number
   decidedBy?: string               // "floor" | "fallback" | a rung name; absent when undecided or pending
+  pendingRung?: string             // present when status is "pending": the principal rung awaiting a reply
   lowerBound?: string              // ordinal: the bound in force when the decision was taken
   floorApplied: boolean
   rungs: RungTrace[]               // every rung consulted, in order
@@ -504,13 +507,14 @@ and a host MUST keep them apart:
 
 ### 8. Execution modes, records, labels, audits
 
-**Synchronous.** A ladder without a `human` rung is a function call.
+**Synchronous.** A ladder without a *principal rung* (a `human` or
+`agent` judge) is a function call.
 
-**Durable.** On reaching a `human` rung the decision returns
+**Durable.** On reaching a principal rung the decision returns
 `status: "pending"`, is persisted, and the question is delivered through
-the host's channel. The human judge MAY use an AIP-7 approval request as
-its delivery and authentication channel; the typed answer is stored in
-the decision, not in the approval's approve/deny field. The decision
+the host's channel. A principal rung MAY use an AIP-7 approval request
+as its delivery and authentication channel; the typed answer is stored
+in the decision, not in the approval's approve/deny field. The decision
 resumes on reply, `declined` or the rung's deadline.
 
 **Records.** Every decision MUST be appended to the host's decision log
@@ -611,6 +615,83 @@ metrics. Report their accuracy separately. Use the rule identity on the rung tra
 Health metrics MUST count configuration and transient circuit openings
 separately by their recorded cause.
 
+#### Principal rungs (the 2026-12-18 amendment, draft)
+
+A **principal rung** is a rung whose judge answers as a person or as a
+session, not as a model: `kind: "human"` or `kind: "agent"`. Both
+answer the same way: a reply is one option at probability 1, "I don't
+know" is `declined`, and no reply before the rung's `timeoutMs` is
+`expired`. `timeoutMs` is REQUIRED on every principal rung. A
+principal's own estimate of its certainty is never turned into a
+decision: an unsure principal declines, and the walk continues with
+the next rung.
+
+**Agent judges.** An `agent` judge is a live session the host has
+launched, answering under a fixed operator identity
+([AIP-9](/docs/aip-9), `operator://<ref>`). It is never a bare model.
+A rung names one in either of two ways:
+
+- `judge: "operator://<ref>"`: one named agent. Any live session
+  launched with that operator may answer. The reference is an
+  [AIP-23](/docs/aip-23) identity; the host canonicalises it as it
+  does for an AIP-7 delegation and compares the rung's reference and
+  the caller's in that canonical form. The compact
+  [AIP-54](/docs/aip-54) ref (`operator:<slug>`) is not accepted in a
+  `judge`.
+- `judge: "supervisor"`: the live session that is the parent of the
+  session on whose behalf the decision runs (`parentSessionId`,
+  [AIP-46](/docs/aip-46)). The rung names a **session**, never an
+  operator: under AIP-46 §Operator binding a child carries either its
+  parent's operator or none, so "the operator of the parent" would
+  name the requester's own operator or nobody. The parent answers
+  under its own fixed identity, whatever it is. A parent without an
+  operator abstains with `policy-denied`. A root session has no
+  parent: the rung abstains with `unavailable`.
+
+Rules:
+
+1. **Answered through the host.** The agent answers through a tool the
+   host exposes to that agent's session. The host derives the caller
+   from the session's fixed identity and never from an argument of
+   the call. Where the decision is the approver of an
+   [AIP-7](/docs/aip-7) request, that tool is the delegated decision
+   of AIP-7 and the answer is signed as that agent's.
+2. **No self-approval.** A session MUST NOT answer, or decline, a rung
+   of a decision it requested. The rung abstains with `policy-denied`
+   and the walk continues.
+3. **Admitted by governance, not by the manifest.** Naming an agent in
+   a manifest does not by itself give that agent a right. Where the
+   host requires a standing delegation for an agent to answer (AIP-7),
+   the rung abstains with `policy-denied` when the answering identity
+   holds none for the question's subject.
+4. **One operator, many sessions.** Sessions launched with the same
+   operator share one identity: any of them may answer a rung that
+   names that operator, rule 2 applying to the requester alone. The
+   decision record and the audit events of the answer name the
+   answering session, in addition to its operator.
+
+**Pending is durable.** When the walk reaches a principal rung, the
+engine records every rung consulted so far, stops, and returns
+`status: "pending"` with the rung's name in `pendingRung` and
+`decidedBy` absent. Every later rung is left unrun. The pending
+decision is written to the decision log as one record line, which is
+never sampled away. The host persists the delivery with it, as it
+persists an approval request. A reply is accepted once, for the
+`(decisionId, rung)` that is pending, from the principal that rung
+names, before the rung's `timeoutMs`: a second reply, a reply from
+another principal, or a late reply is refused and recorded as an audit
+event, and changes nothing. On reply the engine validates the answer
+against the question's options, records the rung as `answered` with
+`calibration: "exact"`, and the reply is the decision, subject to
+floor and bounds. A `declined` or `expired` principal rung is an
+abstention: the walk continues with the next rung, which may be
+another principal rung, and ends with the fallback when none is left.
+A resumed decision keeps its `decisionId`; its record line replaces
+the pending one. After a host restart, a pending decision resumes
+from its persisted record at the pending rung; no earlier rung runs
+again. In a workflow, reaching a principal rung is a suspendable
+step ([AIP-15](/docs/aip-15)).
+
 ### 9. The DECISION.md manifest
 
 A decision spec is a `DECISION.md` file with `kind: decision` in its
@@ -647,9 +728,11 @@ Validation rules (load errors):
 - `set`, `min` and `fallback` values MUST belong to the question (§4).
 - `bound` and `escalateOnDoubt` are only valid for `ordinal`; `verify`
   rungs MUST follow at least one `decide` rung; `verifyAbove` only on
-  `verify` rungs; `human` rungs MUST set `timeoutMs`.
-- Every judge id MUST exist in the registry; every `role:` MUST resolve
-  to an `llm` judge.
+  `verify` rungs; principal rungs (`human` and `agent`) MUST set
+  `timeoutMs`.
+- Every judge id MUST exist in the registry, except the two an `agent`
+  rung names (`operator://<ref>`, `supervisor`), which the host resolves at
+  call time (§10); every `role:` MUST resolve to an `llm` judge.
 - A ladder whose every `decide` rung lacks the question's form is a load
   error.
 - `record.sample` outside the range from 0 to 1, or not a number, is a load
@@ -674,6 +757,13 @@ interface JudgeEntry {
 `rules` judges load their rules from `config`. `typed` judges name an
 endpoint and credentials reference. `human` judges name a delivery channel
 and the principal allowed to answer.
+
+`agent` judges are not registered per manifest and are referenced by
+`operator://<ref>`, a fixed [AIP-9](/docs/aip-9) operator identity, or
+by the relative id `supervisor` (§Principal rungs). The host resolves
+both at call time and derives the delivery from the session that
+answers. Their `exposure` is `local`: the question is delivered through
+the host and the data never leaves it.
 
 **The 2026-12-18 rules-pack amendment.** A rules pack contains a
 manifest with id, version and digest, rule files with id, version and
@@ -714,11 +804,11 @@ change, not a role change.
 | Surface | Contract |
 |---|---|
 | `decision_run({ spec, input \| inputs, shadow? })` | Runs one decision or a batch. `pending` for durable ones. |
-| `decision_resume({ decisionId, answer })` | Delivers a human answer; the caller must be the principal the human judge names. |
+| `decision_resume({ decisionId, answer })` | Delivers a principal's answer; the caller must be the principal the pending rung names. |
 | `decision_label({ decisionId, value })` | Appends a label; the host stamps `source`. |
 | `decision_eval({ spec, since?, until?, dataset? })` | §8 metrics. |
 | `decision_judges()` | Lists registry entries with circuit state. |
-| Workflow step `kind: "decide"` | Fields: `spec`, `input`. The step's output is the `Decision`, bound at `$steps.<id>`. With a `human` rung the step is suspendable. Branching uses `branch`. |
+| Workflow step `kind: "decide"` | Fields: `spec`, `input`. The step's output is the `Decision`, bound at `$steps.<id>`. With a principal rung the step is suspendable. Branching uses `branch`. |
 | CLI | `agentproto decide run <spec> --input <file>`, `decide eval <spec> [--dataset <file>]`, `decide report <spec>` (rung agreement, shadow and audits). |
 
 ## Example
