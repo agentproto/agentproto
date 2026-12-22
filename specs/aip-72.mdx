@@ -491,11 +491,17 @@ whatever its other anchors say. For each item it carries:
 - `description` when present, otherwise the first paragraph of the
   body.
 
-Items are ordered by type (`feedback`, `user`, `project`, `reference`),
-then from the most specific anchor to `global` (session, task, PR,
-operator, agent, project, node from the session's own node outward,
-global), then by `updated_at`, newest first. The host
-chooses a size bound for the digest and SHOULD keep it near a few
+Items are ordered first by the most specific anchor they match, from
+the most specific to `global` (session, task, PR, operator, agent,
+project, node from the session's own node outward, global), so an item
+anchored on one of the session's own anchors always comes before a
+`global` item, whatever its type. Items that tie on that anchor are
+interleaved by type, round-robin, in the type order `feedback`, `user`,
+`project`, `reference`: the newest item of each type that has one, then
+the second newest of each, and so on, a type with no item left being
+skipped. Inside one type, items are ordered by `updated_at`, newest
+first, and a tie is broken by `id`, so the order is deterministic. The
+host chooses a size bound for the digest and SHOULD keep it near a few
 thousand characters. The host MUST cut whole items, never part of one,
 and MUST end a cut digest with the number of in-force items left out
 and the way to reach them (a search tool, when the host offers one).
@@ -740,6 +746,19 @@ session outside that node's projection reads.
   that reads its own memory location gets items where it already looks,
   and its own writes there can be captured; every other harness still
   gets the same digest through the system prompt, and never both.
+- **Anchor first, then types in turn.** The digest is cut from the end,
+  so the order decides what a bounded session never sees. Ordering by
+  type first lets one numerous type fill the whole bound: once the
+  `feedback` items alone exceed it, no `user`, `project` or `reference`
+  item is ever shown, and a `global` item of an earlier type outranks an
+  item recorded for the session's own project, task or PR. Ordering by
+  anchor first puts what was recorded for this session's scope ahead of
+  what holds everywhere. Interleaving the types among items of equal
+  anchor means that, wherever the bound falls, every type that has
+  eligible items in that group is represented before any type shows a
+  second item. The round-robin is applied inside each anchor rank, not
+  across the whole scoped set, so a more specific anchor is never
+  outranked by a less specific one because of its type.
 - **A host-chosen digest bound.** Context budgets differ per harness and
   per model; the spec fixes the order items are cut in (from the end
   of the section 9 order), that only whole items are cut, and that the
@@ -886,6 +905,13 @@ the canonical fields existed validate through the legacy branch
 `provenance.ref`, or with the `anchors` array or the
 `source`/`ts`/`hash` capture of the pending draft, do not validate and
 need a rewrite.
+
+The order of the digest (section 9) changed from type, then anchor, then
+recency, to anchor, then types in turn, then recency. No stored document
+changes. A bounded digest, and the native-dir selection, which uses the
+same order, can list different items and in a different order than a
+host written against the earlier text produced: a host that kept the
+earlier order is not conformant to this text, and nothing is migrated.
 
 The store and the projection (sections 8 and 9) are additive. A harness
 manifest without `capabilities.memory` keeps loading and reads as
