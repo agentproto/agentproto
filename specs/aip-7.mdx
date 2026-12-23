@@ -11,8 +11,8 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.4.0
-updated: 2026-12-19
+version: 1.4.1
+updated: 2026-12-23
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-19
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.4.0 |
+| Version | 1.4.1 |
 | Type | Core |
 | Domain | governance.sh |
 | Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54), [AIP-23](/docs/aip-23) (identity references: the `operator://` principal of a delegation), [AIP-38](/docs/aip-38) (grants: how a delegation is held and evaluated), [AIP-65](/docs/aip-65) (DECISION: the ladder an approval decision is, and the principal rungs it may name) |
@@ -1140,7 +1140,13 @@ Rules:
   pure function, and MUST NOT treat the derived value as more authoritative
   than a stored `target`.
 - `target` is display and routing metadata. It is not covered by
-  `payloadHash`, and a decision never depends on it.
+  `payloadHash`, and, except for a requestable target (below), a
+  decision never depends on it.
+- When the requester names the `target`, the host MUST accept only
+  targets it declares as requestable, MUST validate the pinned payload
+  against the schema declared for that target and refuse any other, and
+  MUST derive the title and preview from the payload; the target then
+  binds the decision, including delegation, to that payload.
 
 ### Held tool permissions and workflow steps as approvals
 
@@ -2122,3 +2128,4 @@ Threats:
 | 1.2.0 | 2026-12-13 | Approvable targets amendment (draft): identifier grammar and prefix matching for the things a human is asked to allow (app, action, imported, harness, workflow); held harness permissions and workflow approval steps as approvals; operator modes `auto`, `human`, `bypass` as a policy layer that never changes a declared approval class (AIP-39); declarative notification settings owned by the host, never chosen by an agent; one answer on any channel unblocks everywhere once; delegated answers are unsigned and not decisions. Additive. Not yet implemented. |
 | 1.3.0 | 2026-12-14 | Agent approval amendment (draft): an agent decides only what the operator declared approvable by an agent (`approver: human \| agent \| any`, `human` by default and for every earlier record), under its own AIP-9 operator identity fixed at launch, by a delegation that is an AIP-38 grant of `approval:decide` to `operator://<ref>`, scoped to bounded targets, issued and revoked like an AIP-82 mandate (the operator label of AIP-46 does not count); modes `auto`, `approve`, `bypass` with `human` kept as a read alias; `decideByDelegate` with refusal codes `not_delegated`, `human_only`, `not_pending`; signature `signerKind: agent` and `agent:<slug>`, human signer `user:<id>`; a single principal model (`user://` or `operator://`, only identities attested by the host admissible, `approver` constraining the type); `consume` accepts a delegated decision; the delegated answer of 1.2.0 is unchanged for `approver: human`. Replaces "Agents never decide" with a narrower rule. Additive. Not yet implemented. |
 | 1.4.0 | 2026-12-19 | Approval decision amendment (draft): a setting that opens requests may name an [AIP-65](/docs/aip-65) decision instead of an `approver` (`decision`, only on the `approve` line, operator-written, with the manifest's id, version, digest and the run's `decisionId` copied onto the request as `decisionSpec`); the decision is a ladder of guard, model and principal rungs over two options, `approve` and `deny`, with fallback `deny`, no cache and every decision recorded; a structural guard rung may approve alone while a semantic one may only refuse, so a decision that approves before a principal opens no request and its record is the audit trail of the allow; one request per principal rung, naming `approverOperator` for `operator://<ref>` and `approverSession` for a `supervisor` rung; `decline` is a new verdict, with audit event `approval.declined`, a request cancelled with reason `escalated` and the walk continuing to the next rung; the no-self-approval guard extends to every request; `approver` and `decision` are mutually exclusive. Additive. Not yet implemented. |
+| 1.4.1 | 2026-12-23 | Requestable targets (amendment): when the requester names the `target`, the host accepts only targets it declares as requestable, validates the pinned payload against the schema declared for that target, and derives the title and preview from the payload; the target then binds the decision, including delegation, to that payload. Additive. Reference implementation to follow in agentproto/ts. |
