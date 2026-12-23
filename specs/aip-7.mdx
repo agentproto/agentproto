@@ -11,7 +11,7 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.4.1
+version: 1.5.0
 updated: 2026-12-23
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-23
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.4.1 |
+| Version | 1.5.0 |
 | Type | Core |
 | Domain | governance.sh |
 | Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54), [AIP-23](/docs/aip-23) (identity references: the `operator://` principal of a delegation), [AIP-38](/docs/aip-38) (grants: how a delegation is held and evaluated), [AIP-65](/docs/aip-65) (DECISION: the ladder an approval decision is, and the principal rungs it may name) |
@@ -1949,6 +1949,486 @@ older reader of a request that carries
 `approverSession` and `pendingRung` are new; an older reader treats a
 request cancelled with an unknown reason as cancelled.
 
+## The 2026-12-23 unified approvals amendment (draft)
+
+This amendment (version 1.5.0) makes one record answer every moment a
+human or a delegate is asked to allow something, and says in four
+separate facts what was asked, who holds the action, why it was asked
+and where it stands. It adds a typed `category` and `source`, a rule
+form `agent x tool(pattern) -> allow | ask | deny` with a single
+resolution algorithm, exceptions, voluntary requests, an ordered
+sequence of responders, an approval only the owner can answer, and the
+states by which the answer reaches the conversation that asked. It
+reads the explicit denials of AIP-38 and the deny lists of
+[AIP-42](/docs/aip-42), and creates no new rights format.
+
+It is additive. A host that does not implement it behaves as under
+1.4.1, and every field below is optional on a record.
+
+*Normative identifiers (field names, literals, codes) are English and
+final. The examples use invented names.*
+
+### Category and source
+
+An approval request MAY carry `category` and `source`. Both are
+computed by the host; they sort, route and filter, and are covered by
+no hash.
+
+| `category` | Meaning |
+|---|---|
+| `tool` | A tool call with no more specific declaration |
+| `outbound` | A message or publication to a third party |
+| `money` | A payment, refund, credit or budget |
+| `secret` | A key, credential or access to a secret |
+| `browser` | Navigation or a browser session |
+| `code` | Code and repository changes |
+| `install` | Installing an app, pack, tool or package |
+| `authority` | A new right: mandate, delegation, standing rule, pairing |
+| `data` | A write to production data, infrastructure or configuration |
+| `workflow` | A workflow approval step |
+| `review` | An arbitration or a judgement call |
+| `other` | Everything else. The default: the field is never empty |
+
+**Order of computation**, from the most trustworthy to the least. The
+first step that yields a value wins:
+
+1. the action declared for the target ([AIP-39](/docs/aip-39)), or the
+   declaration of a requestable target (§Approvable targets);
+2. what the host itself knows (a bridge it runs, a pairing, a tool it
+   created);
+3. the table in the manifest of the installed app, for that app's own
+   requests and tools;
+4. a value sent by the requester over a network call, accepted only if
+   it matches the manifest of the app it names;
+5. the space of the target: `harness:`, `app:` and imported tools give
+   `tool`, `workflow:` gives `workflow`;
+6. the host's table of legacy `kind` values, then `other`.
+
+Rules:
+
+- **A model never chooses `category` or `source`.** A tool by which an
+  agent opens a request MUST refuse both.
+- `categoryVerified` is `true` for steps 1 to 3 and 5, `false` for steps
+  4 and 6. The generic value `tool` never overrides a value from steps 1
+  to 3. When two steps disagree the earlier step wins and the host keeps
+  the discarded value in `categoryDeclared`.
+- **A category that is only declared never makes a looser rule apply.**
+  A rule selected by a category (below) is applied for an unverified
+  category only when the outcome is stricter than the outcome without
+  it; the host computes both and takes the stricter.
+- `source` is `{ type, id, verified }`. `type` is one of `app`,
+  `imported`, `harness`, `workflow`, `host`, `operator`. `verified` is
+  `true` only when the host derived the source itself. An `appId`
+  received over a network call stays `verified: false` until the host
+  can bind it to a session of that app; the existing `appId` field
+  keeps its meaning.
+- Records written before this amendment are not rewritten. A reader
+  treats a missing `category` as `other`, unverified, and a missing
+  `source` as unknown.
+
+### Four separate facts
+
+A host that shows or lists a request MUST keep these four facts apart
+and MUST NOT merge them into one label:
+
+| Fact | Field | Values |
+|---|---|---|
+| Subject | `category`, `target` | what is being asked |
+| Control | `control` | who can actually stop the action: `host`, `harness`, `service`, `workflow`, `none`, `unknown` |
+| Reason | `reason`, `policyRuleId` | `agent-rule`, `shared-rule`, `declared-default`, `no-rule`, `exception`, `agent-request`, `service-request`, `unknown`. `policyRuleId` names the rule (`<layer>:<pattern>`) when one applied |
+| State | derived, not stored | `pending`, `granted`, `delivered`, `resumed`, `transmitted`, `not_applied`, `consumed`, `denied`, `expired`, `cancelled`, `unknown` |
+
+- `unknown` is a value, not an absence. A host that cannot tell says so.
+- `control: none` is what the host writes for a session it cannot
+  block. It never reports a protection it cannot enforce (§Held tool
+  permissions and workflow steps as approvals).
+- `consumed` is shown only when `consumedAt` exists. `transmitted`
+  means a harness or a workflow received the answer, and `not_applied`
+  that it could not be applied (`applied`: `transmitted` or
+  `not_applied`, set by the host). `delivered` and `resumed` are
+  defined in §Answer, delivery and resumption. An approved record
+  that carries an `operationId` was written by a host that implements
+  this amendment and follows it: while nothing has followed yet it
+  reads `granted`. An approved record without `operationId`, written
+  before the amendment or by a host that does not follow what comes
+  after, reads `unknown`.
+- The state is read from `status`, `consumedAt`, `applied` and
+  `resumption`; it adds no stored status. `cancelled` is a status
+  since the reach amendment.
+
+**Filters.** A host that lists requests MUST filter by `source`
+(`type` and `id`), then by `category`, `target` space, requesting
+session, agent identity and state. The source filter matches verified
+sources only. A request without a verified source MUST appear in the
+unfiltered list and under the filter `source.verified = false`; no
+filter hides it.
+
+### One action, one request (`operationId`)
+
+- The host creates an `operationId` when a call enters the host, passes
+  it to every later check of that call, and records it on any request
+  the call opens. A caller MUST NOT be able to choose it.
+- A repeat of the call by the same requester, with the same target and
+  the same `payloadHash`, finds the open request or the approval not yet
+  consumed, and opens nothing. A different payload opens a new request.
+- **One check waits for a human**: the one closest to execution. When an
+  app or a service opens its own request, that one waits and a generic
+  rule on the same call stands aside. A refusal stays valid at every
+  level. The other checks keep their own verification and receive the
+  approval already given; they MUST NOT replace it by a mere "seen".
+- A voluntary request (below) finds only **its own** record, never the
+  approval of another request. The repeat lookup of an ordinary request
+  never picks up the approval of a voluntary or personal one; the real
+  call that follows such an approval consumes it as
+  §Exceptions, voluntary requests and refusals says.
+
+### Rules: `agent x tool(pattern)`
+
+A **rule** gives a verdict for a pattern of targets: `allow` (the call
+proceeds), `ask` (the call waits for a response) or `deny` (the call is
+refused). It replaces the lookup of §Modes; the notification settings
+keep their own ladder. A rule is the operator's setting of §Modes with
+an agent dimension, not a new rights format:
+
+- **A right to call is not a waiver of approval.** An AIP-38 grant of
+  `tool:invoke` and an AIP-42 `tools` `allow` list never give the verdict
+  `allow` of a rule: they only bound what the agent may call (AIP-42
+  §Tools rule 3, AIP-38 §Agent loans rule 5: the call still meets the
+  approval rule of the tool). A call must pass them **and** resolve to
+  `allow` or to an approved request. A host MAY import an old allow list
+  as `allow` rules, but only by the proven human path of §Writing rules;
+- an AIP-38 explicit deny (`effect: deny`) and an AIP-42 `deny` list stay
+  refusals, read as step 1 below;
+- the verdict `ask` has no AIP-38 equivalent; it exists only here.
+
+**Layers.** Rules sit in layers: the common layer (`defaults`), then
+optional group layers, then the layer of one agent, keyed by the agent's
+AIP-9 operator reference. The key of an agent layer is the operator reference without its scheme
+(`drafter` for `operator://drafter`). A layer `extends` one other layer, as AIP-42
+does, to a depth of five; a cycle or a deeper chain is refused. A
+layer that names no `extends` extends `defaults` implicitly, so no layer
+escapes the common rules; `defaults` extends nothing. A layer
+holds `rules`, and optionally `"*"` (the verdict when nothing else
+speaks), `approver` (the default responders, below) and `exception`.
+
+```yaml
+defaults:
+  "*": ask
+  approver: ["operator://crm-reviewer", owner]
+  rules:
+    "app:crm/read_*": allow
+    "category:money": { decision: ask, approver: [owner] }
+agents:
+  drafter:                    # extends defaults implicitly
+    rules:
+      "app:crm/send_mail": { decision: deny, exception: ["operator://crm-reviewer", owner] }
+  mailer:
+    extends: defaults         # explicit, same as the implicit one
+    rules:
+      "app:crm/send_mail[audience=internal]": allow
+```
+
+A rule is a verdict, or `{ decision, approver?, exception?, timeoutMs? }`.
+
+**Pattern.** A pattern is `tool-part`, then optionally `[field]` or
+`[field=value]`, then optionally `(glob)`, in that order and at most
+once each.
+
+- `tool-part` is a pattern of §Approvable targets (a target, or a prefix
+  followed by a single `*`, or `*` alone), or `category:<value>`.
+- `[field]` holds when the top-level field `field` of the call's input
+  is present and neither null nor an empty string, array or object.
+  `[field=value]` holds when it equals `value` (a string or a number,
+  written as text).
+- `(glob)` is matched against the **match string** of the call, which
+  the target defines (for a shell tool, the command line). It is literal
+  text with an optional single final `*`. A target that defines no
+  match string never matches a `(glob)`.
+- `category:<value>` matches a call whose category is that value.
+- A target name containing `(`, `)`, `[` or `]` cannot be named by a
+  rule: only steps 4 and 5 below apply to it.
+
+**Compound commands.** For a target whose match string is a shell
+command, the host splits a compound command at its separators (`;`,
+`&&`, `||`, `|`, `&`, newline), resolves each part, and takes the
+strictest verdict. When it cannot parse the command with certainty
+(command substitution, redirection into a file, a here-document, an
+unbalanced quote), a `(glob)` MUST NOT make the result looser than it
+would be without that rule. A pattern recognises a text: the same act
+run another way may escape it. For an act that matters, the rule also
+covers the tool or service that performs it.
+
+**Precision.** The precision of a matching pattern is the tuple
+`(T, L, F, G, N)`, compared left to right, the greater winning:
+
+| Part | Value |
+|---|---|
+| `T` | 4 exact target, 3 prefix with at least one literal character, 2 `category:`, 1 `*` alone |
+| `L` | number of UTF-16 code units of the literal text of the target part (0 for `category:` and `*`) |
+| `F` | 2 `[field=value]`, 1 `[field]`, 0 none |
+| `G` | 2 `(glob)` with no `*`, 1 `(glob*)`, 0 none |
+| `N` | number of UTF-16 code units of the literal text of the glob, 0 when none |
+
+**Resolution.** For an agent `A`, a target `T` and an input `I`, the
+host decides as follows. A target with a declared action
+([AIP-39](/docs/aip-39)) is looked up first under its own target and
+only then under `action:<id>`.
+
+1. **Explicit denial, final.** An AIP-38 explicit deny covering `T` for
+   `A`, an AIP-42 `deny` entry, a `deny` verdict of the host's action
+   gate, or a refusal the harness itself holds, gives `deny`. No
+   exception exists for it and no layer changes it.
+2. **Unidentified agent.** When the host cannot name `A` by an attested
+   operator reference, the answer is the strictest verdict (`deny`
+   before `ask` before `allow`) between (a) **all** matching rules
+   written for `T`, in any layer of any agent, and (b) what an
+   identified agent with no layer of its own would obtain (steps 3 to 5
+   on `defaults`). Its only responder is the owner and it is never
+   delegable. Losing an identity never returns a right that was
+   withdrawn, and never beats what an identified agent without rules
+   would get.
+3. **Rules.** Walk the layers of `A` from the nearest (the agent's own)
+   to the farthest (`defaults`). In the first layer that holds a
+   matching rule, the rule of greatest precision decides. On equal
+   precision `deny` wins over `ask`, and `ask` over `allow`; remaining
+   ties go to the pattern whose text is first in ascending UTF-16 order.
+   Farther layers are not consulted.
+4. **Declared default.** Otherwise the default declared by the tool or
+   action: `auto` reads `allow`, `always` reads `ask`, `on-mutate` reads
+   `ask` when the call mutates and `allow` otherwise, `policy:<ref>`
+   reads the verdict of the named policy, and an unreadable one reads
+   `ask`.
+5. **`"*"`.** Otherwise the `"*"` of the nearest layer that sets it;
+   when none does, `ask`.
+
+So the order is: written rule, declared default, `"*"`. The `"*"` is a
+fallback and never passes before the default of a tool. A setting that
+cannot be read resolves to `ask` with the owner as responder, never
+looser.
+
+**Sub-agents.** A session launched by another resolves with the layers
+of its own role, or with its launcher's when its role has none. The
+launcher's own resolution is computed too, up the chain, and the
+stricter verdict applies, as AIP-38's delegation ceiling requires. A
+sub-agent never obtains more than its launcher holds. When the
+launcher's verdict is the stricter and is `deny` or `ask`, the
+`exception` and the responders are those of the strictest rule retained
+(the launcher's when it is stricter, the sub-agent's on equal verdicts).
+
+**Writing rules.** Rules are written only by a path no model can call
+and that proves an authorised human, the owner by default. A rule
+written by a session, or by a call whose author is not proven, is
+ignored and reported. A change records its author and date as an
+`audit-event` with action `approval:rule-changed`. A call decided by
+`allow` opens no request. When the `allow` comes from a written rule,
+the host records one `audit-event` with action `approval:allowed`,
+subject the target, no signature, carrying the `operationId` and the
+rule. When it comes from the declared default or from `"*"`, no line is
+required (a host MAY write one, with no rule), so the journal is not
+flooded by the calls that never needed a question. A service that waits for proof of approval
+receives that line, marked as given by the rule, and it is never signed
+as a human's decision.
+
+**Compatibility.** `auto` reads `allow`. `approve` reads `ask`, with
+`approver: human` reading as `[owner]`. `approver: agent` reads as the
+named responder `delegate` (below) and `any` as `[delegate, owner]`.
+`human` stays a read alias. `bypass` is removed: a host that meets it
+reads `allow`, and stops writing `approval:bypassed`. A host MAY keep
+writing the old fields on a record for older readers.
+
+### Responders
+
+`approver` on a rule or a layer MAY be an ordered list. Each entry is
+`owner` (the human owner of the host), `operator://<ref>`, `supervisor`
+(the parent session, as in [AIP-65](/docs/aip-65)), or `delegate`
+(any admissible identity holding an unexpired `approval:decide` grant
+covering the target, the reading of the legacy `agent`), optionally with
+`timeoutMs`. Without an `approver` the responders are `[owner]`.
+
+- **One record, one announcement at a time.** The request carries
+  `responders` and the current one, `pendingResponder`. Only the current
+  responder is announced. The record's `approver` is `agent` while the
+  current responder is an agent and `human` otherwise, so an older
+  reader stays safe.
+- **Doubt and silence move on, a no does not.** The request passes to
+  the next responder when the current one **declines** (the verdict
+  `decline` of 1.4.0, with the audit event `approval.declined`, but the
+  request is not cancelled), when its `timeoutMs` elapses, or when its
+  power ends (below). A `deny` by any responder is the decision.
+- **A responder who is the requester is skipped.** An entry that names
+  the requesting session, or any session of the requester's agent
+  identity, is skipped and the request moves to the next.
+- The owner on an authenticated human channel can answer at any stage and
+  wins over an answer still awaited from a delegate.
+- **No responder left.** When every responder declined, timed out, was
+  skipped or lost its power, the request stays `pending` and answerable
+  by the owner until `expiresAt`, then becomes `expired`. It is never
+  approved by default.
+- **The power of a delegate keeps its end date.** The grant of
+  `approval:decide` still MUST carry an expiry and stay revocable at any
+  time (§A delegation is an AIP-38 grant). It is checked at the moment
+  the delegate answers: if it ended or was revoked, the same record moves
+  to the next responder and the late answer is refused `not_delegated`.
+  This is distinct from the answer delay `timeoutMs`.
+- A request whose setting names a `decision` ([AIP-65](/docs/aip-65)) is
+  unchanged: `decision` and `approver` stay mutually exclusive, and a
+  ladder still opens one request per principal rung.
+
+### Exceptions, voluntary requests and refusals
+
+**Exception.** A call refused by a `deny` rule returns to the agent the
+rule, the responders that may answer and a request ready to send. A
+rule's `exception` lists those responders; `exception: none` closes the
+door and the host refuses the request with `exception_closed`; without
+`exception` the layer's `approver` applies. An explicit denial (step 1)
+admits no exception.
+
+- A request opened for an exception has `reason: exception` and the
+  rule it asks to depart from in `policyRuleId`.
+- A **yes** is a right for one use, bound to the agent identity, the
+  target and the `payloadHash`. The call it admits consumes it; the rule
+  does not change. A **no** stops the agent, with the reason.
+- Turning an answer into a standing rule is an act of the owner only. A
+  delegate answers once and cannot.
+
+**Voluntary request.** An agent MAY open a request on its own, for a
+call a rule allows or refuses. The host sets `voluntary: true`; the
+agent cannot. A rule `allow` never answers it and it always goes to the
+responders of the target, or to the owner when none is named.
+
+**The call that follows.** The real call of the same agent, with the
+same target and the same `payloadHash`, consumes the approval of a
+voluntary or personal request, once. Under `ask` it satisfies the
+request that call would have opened. Under `allow` nothing more is
+needed. Under `deny` it counts as an exception only if the rule admits
+one and whoever answered is admitted by it (the owner always is, unless
+`exception: none`); otherwise the call is refused. This is also the
+case of an agent that asks for an exception with the request tool
+itself. Under `exception: none` the host refuses to open such a request
+(`exception_closed`).
+
+**What a no does.** On a call the host controls (`control` is `host` or
+`service`), a no refuses that content: the same agent, the same target
+and the same `payloadHash`, under a new `operationId`, under an `allow`
+rule, under a mandate and after a restart, until it is reopened. The
+refusal is `refused_content`, naming the request. On any other call the
+host does not see the call: the record shows that **the agent commits
+to wait** and nothing more.
+
+**Reopening.** Only two things lift that refusal: the owner changes the
+decision, by an act on an authenticated human channel recorded as an
+`audit-event` `approval:reopened` (the record keeps its decision), or
+the agent brings a new reason in a new request with `reopens` set to the
+refused request's id. That request goes to the responder who said no,
+not down the sequence, and a yes lifts the refusal for that content and
+is consumed by the call.
+
+### Personal approval
+
+A request MAY carry `personal: true`: only the human owner can answer.
+An agent MAY ask for it, never waive it, and a host MUST refuse a
+request that tries to lower it.
+
+- Only the owner, on an authenticated human channel, decides it. A
+  delegate, an `allow` rule, another human on a list of deciders and a
+  mandate ([AIP-82](/docs/aip-82)) cannot, and cannot decline it either.
+  Each is refused `personal_only`. Its responders are `[owner]`
+  whatever the rule says.
+- A yes of another responder on the same action has no bearing on it.
+
+### Answer, delivery and resumption
+
+A request MAY be opened to wake the conversation that asked. When the
+host opens a request for a conversation, it MUST persist, before it
+announces the request: the request, the identity, the **origin
+conversation**, the suspended step and the exact action. `origin` holds
+the conversation, proven by the host from the session credential, never
+from a field the caller supplied; a shared or merely declared name does
+not prove one.
+
+`resumption` is absent while the request is `pending` and is written
+when it is decided. Its `state` has three values:
+
+| State | Meaning |
+|---|---|
+| `decided` | The request left `pending` (approved, denied, expired or cancelled) |
+| `delivered` | The host wrote the outcome to the origin conversation and holds the proof of the write |
+| `resumed` | The agent acknowledged it in that conversation |
+
+- The message names the author, the outcome, the scope and the reason,
+  and is sent for every outcome, a no, an expiry and a cancellation
+  included.
+- Writing a message is not `resumed`. A delivery that failed is replayed
+  after a restart or a reconnection, with the same `deliveryId`, and the
+  action is never re-run by the host.
+- **At most one resumption.** A second acknowledgement, or a duplicate
+  delivery, is ignored.
+- **The right conversation.** The origin conversation, or its
+  continuation proven by the host. A search by label, or any other
+  conversation, is never a fallback. When the origin cannot be reached,
+  `resumption.manual` is `true` with a reason, the state stays
+  `decided`, and the case is not counted as a success.
+- A yes does not override a final refusal of the harness (step 1): the
+  agent states the block and continues the rest.
+
+### Two limits no setting changes
+
+Everything else in this amendment is configuration. Two things are not:
+
+1. **An agent never writes its own rules and never answers its own
+   request.** A model-callable path writes, changes or removes no rule,
+   and no session decides, or declines, a request it opened, nor does any
+   other session of the same agent identity (refused `not_delegated`).
+2. **The service that executes keeps its own refusal.** No rule, answer
+   or mandate obliges it. Its refusal ends that call, shown as `refused
+   by the service` (`control: service`); a new request may go to it only
+   if it accepts requests.
+
+This AIP lists no sensitive act. What needs a question is what the
+rules say.
+
+### Contact points with other AIPs
+
+- [AIP-82](/docs/aip-82): a mandate names declared actions only, so it
+  covers no harness tool; a rule can. A mandate never satisfies a
+  personal approval, and a refusal that binds a content binds it under a
+  mandate. A mandate or delegation issuance has category `authority`.
+  Nothing in AIP-82 changes.
+- [AIP-65](/docs/aip-65): the sequence of responders is one record;
+  a `decision` ladder is unchanged and the two are exclusive on one
+  setting. `supervisor` is the same designation.
+- [AIP-38](/docs/aip-38) and [AIP-42](/docs/aip-42): an explicit deny
+  and a `deny` list are read as refusals and not duplicated. A grant of
+  `tool:invoke` or an `allow` list bounds what an agent may call and never
+  waives an approval.
+
+### Cases
+
+One tool, `app:crm/send_mail`, and the rules of §Rules, show the seven
+cases. The records are in the examples of this AIP.
+
+| Case | What happens |
+|---|---|
+| Allowed | `mailer` sends to an internal audience: rule `allow`, no request, one `approval:allowed` line |
+| Ask | an agent with no rule falls to the declared default or `"*"`: one request to `operator://crm-reviewer`, then the owner on doubt or silence |
+| Exception | `drafter` is refused by its `deny`, asks for this one message, gets a yes: one use, the rule unchanged |
+| Voluntary | `mailer` may send but finds the list too wide, asks: `voluntary: true`; a no refuses that content |
+| Refusal by the service | `mailer` is allowed, the mail service refuses a suppressed address: refused by the service, final for that call |
+| Delegated | the reviewer decides: signature `agent:crm-reviewer`, channel `delegate`, recorded as such |
+| Owner in person | the agent asks `personal: true`: a yes from the reviewer is refused `personal_only`; the owner answers and the conversation resumes once |
+
+### Backward compatibility of this amendment
+
+Every field and code here is new and optional. A record without
+`category`, `source`, `operationId`, `voluntary`, `personal` or
+`resumption` is handled as under 1.4.1. An older reader ignores
+fields it does not know, and treats an `approver` it does not know as
+`human`, which is the safe reading. A host that does not implement
+rules keeps its modes, and reads `bypass` as it did; once it implements
+this amendment it reads it as `allow`. A verifier finds only new
+`action` strings in the chain. Not yet implemented.
+
+
 ## Rationale
 
 *To be authored. Defend: hash-chained append-only over signed snapshots,
@@ -2129,3 +2609,4 @@ Threats:
 | 1.3.0 | 2026-12-14 | Agent approval amendment (draft): an agent decides only what the operator declared approvable by an agent (`approver: human \| agent \| any`, `human` by default and for every earlier record), under its own AIP-9 operator identity fixed at launch, by a delegation that is an AIP-38 grant of `approval:decide` to `operator://<ref>`, scoped to bounded targets, issued and revoked like an AIP-82 mandate (the operator label of AIP-46 does not count); modes `auto`, `approve`, `bypass` with `human` kept as a read alias; `decideByDelegate` with refusal codes `not_delegated`, `human_only`, `not_pending`; signature `signerKind: agent` and `agent:<slug>`, human signer `user:<id>`; a single principal model (`user://` or `operator://`, only identities attested by the host admissible, `approver` constraining the type); `consume` accepts a delegated decision; the delegated answer of 1.2.0 is unchanged for `approver: human`. Replaces "Agents never decide" with a narrower rule. Additive. Not yet implemented. |
 | 1.4.0 | 2026-12-19 | Approval decision amendment (draft): a setting that opens requests may name an [AIP-65](/docs/aip-65) decision instead of an `approver` (`decision`, only on the `approve` line, operator-written, with the manifest's id, version, digest and the run's `decisionId` copied onto the request as `decisionSpec`); the decision is a ladder of guard, model and principal rungs over two options, `approve` and `deny`, with fallback `deny`, no cache and every decision recorded; a structural guard rung may approve alone while a semantic one may only refuse, so a decision that approves before a principal opens no request and its record is the audit trail of the allow; one request per principal rung, naming `approverOperator` for `operator://<ref>` and `approverSession` for a `supervisor` rung; `decline` is a new verdict, with audit event `approval.declined`, a request cancelled with reason `escalated` and the walk continuing to the next rung; the no-self-approval guard extends to every request; `approver` and `decision` are mutually exclusive. Additive. Not yet implemented. |
 | 1.4.1 | 2026-12-23 | Requestable targets (amendment): when the requester names the `target`, the host accepts only targets it declares as requestable, validates the pinned payload against the schema declared for that target, and derives the title and preview from the payload; the target then binds the decision, including delegation, to that payload. Additive. Reference implementation to follow in agentproto/ts. |
+| 1.5.0 | 2026-12-23 | Unified approvals amendment (draft): `category` (twelve values, `other` by default, never chosen by a model, a declared-only category never loosens a rule) and `source` `{ type, id, verified }`; four separate facts (subject, control, reason, state, with `unknown`) and list filters; `operationId` made by the host, one action one request, a voluntary request finds only its own record; rules `agent x tool(pattern) -> allow \| ask \| deny` that read the explicit denials of AIP-38 and the deny lists of AIP-42 (a grant or an allow list bounds what may be called and never waives an approval), with layers, `extends`, a defined pattern precision and one resolution algorithm (written rule, declared default, `"*"`), an unidentified agent given the strictest written answer and not delegable, a sub-agent bounded by its launcher; ordered `approver` responders on one record (doubt and silence move on, a no does not); exceptions for one use (`exception: none` closes), voluntary requests, refusal of the same content after a no on a controlled call and its reopening; `personal` approval only the owner answers; `decided`, `delivered`, `resumed` with at most one resumption and a proven origin conversation; two limits no setting changes. `auto` reads `allow`, `approve` reads `ask`, `agent` reads a named responder, `bypass` is removed for `allow`. The end date of a delegated power is unchanged. Additive. Not yet implemented. |
