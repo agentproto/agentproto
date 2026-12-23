@@ -202,7 +202,7 @@
           "minLength": 1,
           "maxLength": 256,
           "pattern": "^\\S+$",
-          "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>). Display and routing metadata, NOT covered by payloadHash."
+          "description": "Approvable target identifier (app:<app>/<tool>, action:<id>, <alias>/<tool>, harness:<harness>/<tool>, workflow:<id>/<step>, or a space a later amendment adds; a reader that does not know the space lists the request as category other, unverified). Display and routing metadata, NOT covered by payloadHash."
         },
         "approver": {
           "enum": ["human", "agent", "any"],
@@ -288,7 +288,11 @@
           "required": ["type", "id", "verified"],
           "additionalProperties": false,
           "properties": {
-            "type": { "enum": ["app", "imported", "harness", "workflow", "host", "operator"] },
+            "type": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "description": "One of app, imported, harness, workflow, host, operator, or a value a later amendment adds with a space of targets. A reader that does not know a value lists the request and reads verified as false."
+            },
             "id": { "type": "string", "minLength": 1 },
             "verified": { "type": "boolean", "description": "True only when the host derived the source itself." }
           },
@@ -325,17 +329,56 @@
         "responders": {
           "type": "array",
           "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["who"],
+                "additionalProperties": false,
+                "properties": {
+                  "who": { "type": "string", "minLength": 1, "description": "'owner', 'operator://<ref>', 'supervisor' or 'delegate'." },
+                  "timeoutMs": { "type": "integer", "minimum": 1 }
+                }
+              },
+              { "$ref": "#/$defs/approvalResponderGroup" }
+            ]
+          },
+          "description": "The ordered responders of this one record. Doubt and silence move to the next; a no does not. A step may be a group that needs every member."
+        },
+        "pendingResponder": { "type": "string", "description": "The 'who' of the responder currently announced. Absent while a group step is current." },
+        "pendingResponders": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "While a group step is current: the members that have not yet consented."
+        },
+        "subjects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^\\S+$" },
+          "description": "Other targets of the grammar that the same call touches, computed by the host from declarations, never by a model. Written when the request opens, never changed, NOT covered by payloadHash. A yes covers only calls whose subjects are among them."
+        },
+        "policyRuleIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Every rule retained when several subjects were equally strict; policyRuleId is the first."
+        },
+        "consents": {
+          "type": "array",
+          "items": {
             "type": "object",
-            "required": ["who"],
+            "required": ["who", "step", "channel", "decidedAt", "signaturePath"],
             "additionalProperties": false,
             "properties": {
-              "who": { "type": "string", "minLength": 1, "description": "'owner', 'operator://<ref>', 'supervisor' or 'delegate'." },
-              "timeoutMs": { "type": "integer", "minimum": 1 }
+              "who": { "type": "string", "minLength": 1 },
+              "step": { "type": "integer", "minimum": 0, "description": "Index in responders of the step this consent was given at." },
+              "channel": {
+                "anyOf": [{ "$ref": "#/$defs/approvalChannel" }, { "const": "delegate" }]
+              },
+              "decidedAt": { "$ref": "#/$defs/isoDateTime" },
+              "signaturePath": { "type": "string" }
             }
           },
-          "description": "The ordered responders of this one record. Doubt and silence move to the next; a no does not."
+          "description": "One signed approval per member of a group step, recorded separately. The request stays pending until the last one; decision then describes the final result."
         },
-        "pendingResponder": { "type": "string", "description": "The 'who' of the responder currently announced." },
         "reopens": {
           "type": "string",
           "description": "The id of the denied request this one asks to reopen with a new reason."
@@ -443,12 +486,28 @@
       }
     },
     "approvalVerdict": { "enum": ["allow", "ask", "deny"] },
+    "approvalResponderGroup": {
+      "type": "object",
+      "required": ["all"],
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "pattern": "^(owner|supervisor|operator://.+)$" },
+          "description": "Members: 'owner', 'operator://<ref>' or 'supervisor'. Never 'delegate', never a group. The step is granted when every member approved the same payloadHash."
+        },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      },
+      "description": "A responder step that needs several agreements. One no decides; doubt, silence or the end of a member's power does not grant and the request passes to the next responder. One identity counts once; the requester never counts."
+    },
     "approvalResponderList": {
       "type": "array",
       "minItems": 1,
       "items": {
         "oneOf": [
           { "type": "string", "minLength": 1 },
+          { "$ref": "#/$defs/approvalResponderGroup" },
           {
             "type": "object",
             "required": ["who"],

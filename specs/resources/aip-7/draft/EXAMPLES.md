@@ -18,6 +18,8 @@ pattern and edit fields rather than draft from scratch.
 10. [Per-company composition — Acme tenancy](#10-per-company-composition--acme-tenancy)
 11. [Multi-level chain — org → team → operator](#11-multi-level-chain--org--team--operator)
 12. [Approval request: pinned payload, human channel, consume](#12-approval-request-pinned-payload-human-channel-consume)
+13. [Unified approvals: one tool, seven cases](#13-unified-approvals-one-tool-seven-cases)
+14. [Several subjects and a joint approval](#14-several-subjects-and-a-joint-approval)
 
 ---
 
@@ -1328,6 +1330,96 @@ second acknowledgement is ignored. If `conv_publisher1` is gone, the
 record keeps `resumption: { "state": "decided", "manual": true,
 "manualReason": "origin conversation closed" }` and is never handed to
 another conversation.
+
+---
+
+## 14. Several subjects and a joint approval
+
+The amendment of 2026-12-23 on open subjects and joint approvals in
+[AIP-7](/docs/aip-7) adds two things to the cases of section 13. The names
+are invented. The tool `app:reports/export` writes a report; its manifest
+declares that the call also stores the file in `app:vault/archive`, so the
+host computes that second target as a **subject** of the call. The
+operator's rules:
+
+```yaml
+defaults:
+  "*": ask
+agents:
+  analyst:
+    rules:
+      "app:reports/export": allow
+      "app:vault/archive":
+        decision: ask
+        approver:
+          - { all: ["operator://vault-keeper", "operator://auditor"], timeoutMs: 600000 }
+          - owner
+```
+
+For `analyst` the `target` resolves to `allow` and the subject to `ask`.
+The strictest answer is kept: `ask`, with `policyRuleId` and the responders
+of the vault rule. With only the `target` the call would be allowed, as
+under 1.5.0. Had a second subject been equally strict with other
+responders, the responders would be `[owner]` alone and both rules would be
+listed in `policyRuleIds`.
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_5c19e0",
+  "kind": "app-tool:app:reports/export",
+  "title": "Export the Q3 report and archive it",
+  "target": "app:reports/export",
+  "subjects": ["app:vault/archive"],
+  "payloadHash": "6f1b2d3c4a5e60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_analyst1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-23T11:00:00.000Z",
+  "approver": "human",
+  "category": "data",
+  "categoryVerified": true,
+  "source": { "type": "app", "id": "reports", "verified": true },
+  "operationId": "op_a310",
+  "control": "host",
+  "reason": "agent-rule",
+  "policyRuleId": "analyst:app:vault/archive",
+  "responders": [
+    { "all": ["operator://vault-keeper", "operator://auditor"], "timeoutMs": 600000 },
+    { "who": "owner" }
+  ],
+  "pendingResponders": ["operator://vault-keeper", "operator://auditor"]
+}
+```
+
+The vault keeper approves the same `payloadHash`. The host records that
+consent, signed on its own, and the request stays `pending`:
+
+```json
+{
+  "status": "pending",
+  "pendingResponders": ["operator://auditor"],
+  "consents": [
+    {
+      "who": "operator://vault-keeper",
+      "step": 0,
+      "channel": "delegate",
+      "decidedAt": "2026-12-23T11:02:10.000Z",
+      "signaturePath": "approvals/apr_5c19e0/signatures/vault-keeper.signature.json"
+    }
+  ]
+}
+```
+
+When the auditor approves too, `status` becomes `approved`, `consents`
+holds both, and `decision` describes the final result (the channel and time
+of the last consent, with its `signaturePath`). Had the auditor said no, the
+request would be `denied`. Had it declined, or stayed silent for ten
+minutes, or had its grant ended, the step would not be granted and the
+request would pass to `owner`; the vault keeper's consent would stay
+recorded and count for nothing. A call that later touches a second subject
+the record does not list is not covered by this yes.
 
 ---
 

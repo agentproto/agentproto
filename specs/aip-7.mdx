@@ -11,7 +11,7 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.5.0
+version: 1.6.0
 updated: 2026-12-23
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-23
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.5.0 |
+| Version | 1.6.0 |
 | Type | Core |
 | Domain | governance.sh |
 | Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54), [AIP-23](/docs/aip-23) (identity references: the `operator://` principal of a delegation), [AIP-38](/docs/aip-38) (grants: how a delegation is held and evaluated), [AIP-65](/docs/aip-65) (DECISION: the ladder an approval decision is, and the principal rungs it may name) |
@@ -2428,6 +2428,144 @@ rules keeps its modes, and reads `bypass` as it did; once it implements
 this amendment it reads it as `allow`. A verifier finds only new
 `action` strings in the chain. Not yet implemented.
 
+## The 2026-12-23 open subjects and joint approvals amendment (draft)
+
+This amendment (version 1.6.0) opens three parts of 1.5.0: the spaces
+of targets, the subjects of a call, and the agreements one step of the
+responders may require. It adds no space, subject or group of its own.
+Everything is optional on a record, and with one subject and one
+responder per step the outcome is exactly that of 1.5.0.
+
+### Open spaces of targets
+
+The grammar of §Approvable targets is not closed. A later amendment adds
+a **space** by stating its **prefix** (lowercase letters, digits and
+hyphens, starting with a letter, then `:`), its **form** (a production
+of the grammar), its **default category** (one of the twelve, used at
+step 5 of the order of computation) and, if needed, a new
+`source.type`. The prefix is then reserved: an `alias` MUST NOT equal it.
+
+A string with a `:` before its first `/` that is not `action:` is of the
+space its prefix names. A reader that does not know that space:
+
+- keeps the request readable and listed, with `category: other`,
+  unverified. No filter hides it: it appears unfiltered and under
+  `categoryVerified = false` (§Four separate facts);
+- never opens a request for a target of that space, and refuses a call
+  whose `target` or subject (below) is of it, `unknown_space`, even
+  where a rule would have allowed it;
+- keeps a rule naming that space as written when it rewrites the rules,
+  and reports it as not understood. The rule is not applied and makes
+  nothing looser: the host resolves no target of that space.
+
+`source.type` is open the same way. A reader that does not know a `type`
+lists the request, shows the value, and reads `verified: false`.
+
+### Several subjects in one call
+
+A call has one `target`. It MAY also have **subjects**: other targets of
+the grammar that the same call touches. The host computes them from
+declarations (of the tool, the action, the app manifest or the rules),
+never from the model or from a caller's field, and a tool by which an
+agent opens a request MUST refuse the field. A part of a compound
+command (§Rules) is a subject too: it has the call's own target and the
+text of the part as match string. Parts are told apart by their text,
+all are resolved, none is merged with the `target`, and they are not
+listed in `subjects` (`payloadHash` already pins the whole command). Any
+other subject equal to the `target`, or listed twice, counts once.
+
+**Resolution.** The host runs §Rules in full, with the same agent and
+input, for the `target` and each subject, each with its own category and
+match string. It keeps the **strictest** answer: a final refusal of
+step 1, then `deny`, `ask`, `allow`. A declared-only category never
+loosens a subject. Then:
+
+- `policyRuleId`, `reason`, the responders and the `exception` come from
+  the retained answer. Order: the `target`, then the subjects as
+  recorded, the parts of a compound command in text order at the place
+  of the `target`. A final refusal admits no exception;
+- **Equal strictness.** Retained answers with the same responders,
+  timeouts and (for a `deny`) `exception` give the first. If they differ, no rule's responder may let
+  another rule's subject through: the responders are `[owner]`, and for
+  a `deny` the `exception` is `none` if any retained rule says `none`,
+  else `[owner]`. The record lists every retained rule in `policyRuleIds`
+  (`policyRuleId` is the first). None is dropped silently;
+- when every answer is `allow`, the `approval:allowed` line names the
+  rule of each subject that has one.
+
+**The field `subjects`** is an array of targets, written when the
+request opens, never changed, and not covered by `payloadHash`: the host
+owns it, as it owns `target`. A yes stays bound to them:
+
+- a repeat of the call, and the call that consumes the approval, are
+  resolved again. The approval satisfies the request they would open
+  only if every subject they now have is among the recorded `subjects`;
+  a new subject asks again;
+- a responder holding a grant ([AIP-38](/docs/aip-38)) answers only if
+  it covers the `target` and every subject, else `not_delegated`;
+- a no still refuses the same agent, `target` and `payloadHash`
+  (§Exceptions, voluntary requests and refusals), whatever the subjects.
+
+### Joint approvals on one step
+
+An entry of `approver`, of an `exception` list or of `responders` MAY be
+a **group**: `{ all: [member, ...], timeoutMs? }`. A member is `owner`,
+`operator://<ref>` or `supervisor`: never `delegate` (it names no one
+identity), never a group. A group not so written makes the setting
+unreadable, which resolves as §Rules says. The timeout is the group's.
+
+The step is **granted** when every member has approved the same
+`payloadHash`. Each approval is a **consent**, signed as an ordinary
+approval by its author and recorded separately in `consents`, an array
+of `{ who, step, channel, decidedAt, signaturePath }`. The request stays
+`pending` until the last consent; then `approved`, and `decision`
+describes that final result: the channel and time of the last consent
+and its `signaturePath`. Consents of a step not granted stay recorded
+and count for nothing later.
+
+- **A no decides.** A `deny` by one member is the decision.
+- **Doubt, silence, end of power.** When a member declines, when
+  `timeoutMs` elapses, or when a member's power ends (grant expired or
+  revoked, checked at its answer and again at the last consent), the
+  step is not granted and the request passes to the next responder.
+- **One identity counts once**, however it is named (itself and
+  `supervisor`) or however many sessions it has. The requester, and any
+  session of its agent identity, never counts. A group thereby unable to
+  be complete is not granted with fewer members: it is skipped when the
+  request reaches it.
+- **The owner** answers at any stage and wins (§Responders). A member
+  owner brings its own consent only, for the current step. An owner who
+  is a member only of a later step and answers first settles the
+  request, as at any stage. Any other member whose step is not current
+  is refused `not_delegated`.
+  An owner outside the group gives
+  the answer of the request, as at any stage: recorded alone as a
+  consent, it ends the request, and the other consents count for nothing.
+- In an `exception` list a group works the same: the one-use yes
+  (§Exceptions, voluntary requests and refusals) exists only once the
+  step is granted. Consents alone create no right.
+- A `personal: true` request has no group.
+
+While a group step is current the record has `pendingResponders`, the
+members yet to consent, and no `pendingResponder`. `approver` reads
+`human` and `responders` keeps the group as written. An older reader
+sees a request that stays `pending`, then `approved` with a complete
+`decision`, and skips entries without `who`. It cannot count consents:
+only a host that implements this amendment decides a group step.
+
+**Relation to `quorum`.** `quorum` (§Frontmatter shape) counts the
+approve signatures a policy needs, `n-of-m` included. A group is not a
+second mechanism: it is the `m-of-m` case on one step of an approval
+request, over the same approve signatures on the same payload, where a
+reject stops the collection. A group says **who** must agree, `quorum`
+**how many** signers. `n-of-m` with `n < m` stays with `quorum`.
+
+### Backward compatibility of this amendment
+
+`subjects`, `policyRuleIds`, `consents`, `pendingResponders` and the
+group are new and optional. Without them a record or setting reads as
+under 1.5.0, and an older reader ignores them. Not yet implemented.
+
 
 ## Rationale
 
@@ -2610,3 +2748,4 @@ Threats:
 | 1.4.0 | 2026-12-19 | Approval decision amendment (draft): a setting that opens requests may name an [AIP-65](/docs/aip-65) decision instead of an `approver` (`decision`, only on the `approve` line, operator-written, with the manifest's id, version, digest and the run's `decisionId` copied onto the request as `decisionSpec`); the decision is a ladder of guard, model and principal rungs over two options, `approve` and `deny`, with fallback `deny`, no cache and every decision recorded; a structural guard rung may approve alone while a semantic one may only refuse, so a decision that approves before a principal opens no request and its record is the audit trail of the allow; one request per principal rung, naming `approverOperator` for `operator://<ref>` and `approverSession` for a `supervisor` rung; `decline` is a new verdict, with audit event `approval.declined`, a request cancelled with reason `escalated` and the walk continuing to the next rung; the no-self-approval guard extends to every request; `approver` and `decision` are mutually exclusive. Additive. Not yet implemented. |
 | 1.4.1 | 2026-12-23 | Requestable targets (amendment): when the requester names the `target`, the host accepts only targets it declares as requestable, validates the pinned payload against the schema declared for that target, and derives the title and preview from the payload; the target then binds the decision, including delegation, to that payload. Additive. Reference implementation to follow in agentproto/ts. |
 | 1.5.0 | 2026-12-23 | Unified approvals amendment (draft): `category` (twelve values, `other` by default, never chosen by a model, a declared-only category never loosens a rule) and `source` `{ type, id, verified }`; four separate facts (subject, control, reason, state, with `unknown`) and list filters; `operationId` made by the host, one action one request, a voluntary request finds only its own record; rules `agent x tool(pattern) -> allow \| ask \| deny` that read the explicit denials of AIP-38 and the deny lists of AIP-42 (a grant or an allow list bounds what may be called and never waives an approval), with layers, `extends`, a defined pattern precision and one resolution algorithm (written rule, declared default, `"*"`), an unidentified agent given the strictest written answer and not delegable, a sub-agent bounded by its launcher; ordered `approver` responders on one record (doubt and silence move on, a no does not); exceptions for one use (`exception: none` closes), voluntary requests, refusal of the same content after a no on a controlled call and its reopening; `personal` approval only the owner answers; `decided`, `delivered`, `resumed` with at most one resumption and a proven origin conversation; two limits no setting changes. `auto` reads `allow`, `approve` reads `ask`, `agent` reads a named responder, `bypass` is removed for `allow`. The end date of a delegated power is unchanged. Additive. Not yet implemented. |
+| 1.6.0 | 2026-12-23 | Open subjects and joint approvals amendment (draft): the grammar of targets is open (a later amendment adds a space by prefix, form, default category and `source.type`; a reader that does not know a space or a `source.type` lists the request as `other`, unverified, never hides it, a host refuses to open one it does not implement, and a rule written for it is kept, reported and never loosens); `subjects`, other targets of one call computed by the host, resolved one by one with the strictest answer retained (equal strictness with different responders goes to the owner, every retained rule listed in `policyRuleIds`), a yes bound to the recorded subjects, the parts of a compound command a case of it; a responder entry may be a group `{ all: [...] }`, granted when every member approved the same `payloadHash`, each consent signed and recorded in `consents`, one no deciding, doubt, silence or the end of a power passing to the next responder, one identity counted once and the requester never, the `m-of-m` case of `quorum`. Additive. Not yet implemented. |
