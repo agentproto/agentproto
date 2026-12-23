@@ -1072,6 +1072,255 @@ local credential can reach that surface.
 
 ---
 
+## 13. Unified approvals: one tool, seven cases
+
+The amendment of 2026-12-23 in [AIP-7](/docs/aip-7) reads one set of rules
+and one record for every case below. The tool is `app:crm/send_mail`, the
+agents are invented, and so are the rules (the AIP lists no sensitive act;
+these rules are an operator's choice). Operator references are
+`operator://crm-reviewer` (an agent holding an `approval:decide` grant that
+expires) and the human owner, `owner`.
+
+```yaml
+defaults:
+  "*": ask
+  approver:
+    - { who: "operator://crm-reviewer", timeoutMs: 600000 }
+    - owner
+  rules:
+    "app:crm/read_*": allow
+agents:
+  mailer:
+    extends: defaults
+    rules:
+      "app:crm/send_mail[audience=internal]": allow
+  drafter:
+    extends: defaults
+    rules:
+      "app:crm/send_mail": { decision: deny, exception: ["operator://crm-reviewer", owner] }
+```
+
+The tool declares `approval: always` ([AIP-14](/docs/aip-14)). Resolution
+for `app:crm/send_mail`: `mailer` with `audience: internal` hits a rule of
+precision `(4, 17, 2, 0, 0)` in its own layer and gets `allow`; `mailer`
+with another audience matches no rule in its layer or in `defaults`, so the
+declared default applies and gives `ask`. `drafter` gets `deny` from its own
+layer. An agent with no layer of its own resolves through `defaults`, finds
+no rule, and falls to the declared default, `ask`. For a tool that declares
+nothing and has no rule, `"*"` (`ask`) answers.
+
+### 1. Allowed
+
+`mailer` sends the Q3 notes to an internal audience. No request exists. The
+host appends one line (hashes shortened):
+
+```jsonl
+{"$schema":"governance/v1","doctype":"audit-event","seq":40,"ts":"2026-12-23T09:00:00.000Z","actor":{"id":"agent:mailer"},"action":"approval:allowed","subject":{"kind":"target","ref":"app:crm/send_mail"},"input":{"operationId":"op_91e2","rule":"mailer:app:crm/send_mail[audience=internal]"},"prevHash":"1f4c...prior-hash...aa","hash":"b83d...computed...07","hashAlg":"sha256"}
+```
+
+### 2. Ask
+
+`scout` has no rule of its own, so the declared default gives `ask`, and the
+responders come from `defaults`. One record, announced to the reviewer only:
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_c01a5e",
+  "kind": "app-tool:app:crm/send_mail",
+  "title": "Send mail to an external contact",
+  "target": "app:crm/send_mail",
+  "payloadHash": "a4ca9a4d3512feb5dc576e491ca215146ec0170af63410a7798fff50f20adbfe",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_scout1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-23T09:05:00.000Z",
+  "expiresAt": "2026-12-23T21:05:00.000Z",
+  "approver": "agent",
+  "category": "outbound",
+  "categoryVerified": true,
+  "source": { "type": "app", "id": "crm", "verified": true },
+  "operationId": "op_91e3",
+  "control": "host",
+  "reason": "declared-default",
+  "responders": [
+    { "who": "operator://crm-reviewer", "timeoutMs": 600000 },
+    { "who": "owner" }
+  ],
+  "pendingResponder": "operator://crm-reviewer",
+  "origin": { "conversation": "conv_scout1" },
+  "resumption": { "state": "decided" }
+}
+```
+
+If the reviewer declines or stays silent for ten minutes, the same record
+moves to `owner` (`pendingResponder: "owner"`, `approver: "human"`). A
+`deny` by the reviewer would not move it: it is the decision.
+
+### 3. Exception
+
+`drafter` is refused by its `deny` and receives the rule, the responders
+and a ready request. It asks for this one message; the request has
+`reason: "exception"` and `policyRuleId: "drafter:app:crm/send_mail"`:
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_d77b20",
+  "kind": "app-tool:app:crm/send_mail",
+  "title": "Send mail to an external contact (exception)",
+  "target": "app:crm/send_mail",
+  "payloadHash": "20ac3406a0977dd9bb25b0d1522398e75a34939ac66a041ec81906116e416a92",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_drafter1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-23T09:10:00.000Z",
+  "approver": "agent",
+  "category": "outbound",
+  "categoryVerified": true,
+  "source": { "type": "app", "id": "crm", "verified": true },
+  "operationId": "op_91e4",
+  "control": "host",
+  "reason": "exception",
+  "policyRuleId": "drafter:app:crm/send_mail",
+  "responders": [{ "who": "operator://crm-reviewer" }, { "who": "owner" }],
+  "pendingResponder": "operator://crm-reviewer"
+}
+```
+
+A yes is a right for one use: this agent, this target, this `payloadHash`.
+The call consumes it; the next send by `drafter` is refused again. With
+`exception: none` the host would have refused the request itself
+(`exception_closed`).
+
+### 4. Voluntary
+
+`mailer` may send to an internal audience, but the list is wide, and it
+asks anyway. The host sets `voluntary: true`; the `allow` does not answer.
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_e1c9d4",
+  "kind": "app-tool:app:crm/send_mail",
+  "title": "Send mail to a wide internal list",
+  "target": "app:crm/send_mail",
+  "payloadHash": "5c93cb67883eb18318280038eb4eb3086064a7f5ab75a6b8e5ebf837e6252c73",
+  "status": "denied",
+  "requestedBy": { "sessionId": "ses_mailer1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-23T09:20:00.000Z",
+  "decision": { "decision": "denied", "channel": "ui_card", "decidedAt": "2026-12-23T09:21:00.000Z" },
+  "category": "outbound",
+  "categoryVerified": true,
+  "source": { "type": "app", "id": "crm", "verified": true },
+  "operationId": "op_91e5",
+  "voluntary": true,
+  "control": "host",
+  "reason": "agent-request"
+}
+```
+
+The no refuses that content: `mailer` sending the same message again, under
+a new `operationId`, gets `refused_content` naming `apr_e1c9d4`, although its
+rule says `allow`. It stays so until the owner reopens it or `mailer` opens
+a request with `reopens: "apr_e1c9d4"` and a new reason, which goes to the
+responder who said no.
+
+### 5. Refusal by the service
+
+`mailer` sends an internal mail to an address the mail service has
+suppressed. The rule says `allow`, so a line `approval:allowed` is
+written and the service receives it marked as given by the rule. The
+service refuses and its refusal is final for that call. A host shows:
+
+```json
+{
+  "operationId": "op_91e6",
+  "target": "app:crm/send_mail",
+  "payloadHash": "ce19b7f41296983cbdcf2cff45bb17551dfbf875eb78413bebea220bb93e943b",
+  "result": "refused",
+  "control": "service",
+  "reason": "refused by the service"
+}
+```
+
+(The shape of this call result is illustrative: the AIP fixes the
+`control` value and that the refusal ends the call, not a result format.)
+No answer, rule or mandate obliges the service.
+
+### 6. Delegated
+
+The reviewer of case 2 approves. The decision follows the delegated shape
+of the 2026-12-14 amendment: a signature `agent:crm-reviewer`
+(`signerKind: "agent"`, `method: "agent_confirm"`) over the payload file, and
+on the record:
+
+```json
+{
+  "status": "approved",
+  "decision": {
+    "decision": "approved",
+    "channel": "delegate",
+    "decidedAt": "2026-12-23T09:07:30.000Z",
+    "signaturePath": "approvals/apr_c01a5e/signatures/agent-crm-reviewer-2026-12-23T09-07-30Z.signature.json"
+  },
+  "resumption": { "state": "delivered", "deliveryId": "dlv_5521", "deliveredAt": "2026-12-23T09:07:31.000Z" }
+}
+```
+
+(Changed fields only.) The history reads "decided by the reviewer". Had the
+reviewer's grant expired before it answered, the answer would be refused
+`not_delegated` and the same record would sit with `owner`.
+
+### 7. Owner in person
+
+`publisher` has a yes from the reviewer, but its own instructions require
+the owner. It opens a request with `personal: true`, then returns control.
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_f4a8b3",
+  "kind": "app-tool:app:crm/send_mail",
+  "title": "Send the press release",
+  "target": "app:crm/send_mail",
+  "payloadHash": "af2abddfc3a57357bdc06678890d8271ab00f83042a2c873df2a5740d1a99474",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_publisher1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-23T10:00:00.000Z",
+  "approver": "human",
+  "category": "outbound",
+  "categoryVerified": true,
+  "source": { "type": "app", "id": "crm", "verified": true },
+  "operationId": "op_9201",
+  "voluntary": true,
+  "personal": true,
+  "control": "host",
+  "reason": "agent-request",
+  "responders": [{ "who": "owner" }],
+  "pendingResponder": "owner",
+  "origin": { "conversation": "conv_publisher1" },
+  "resumption": { "state": "decided" }
+}
+```
+
+A yes from `operator://crm-reviewer` is refused `personal_only`. When the
+owner answers on a card, the record is `approved`; the host writes the
+outcome to `conv_publisher1` (`delivered`), the agent acknowledges and
+resumes once (`resumed`, with `resumedAt`). A duplicate delivery or a
+second acknowledgement is ignored. If `conv_publisher1` is gone, the
+record keeps `resumption: { "state": "decided", "manual": true,
+"manualReason": "origin conversation closed" }` and is never handed to
+another conversation.
+
+---
+
 ## Anti-patterns to avoid
 
 - **Mutating an audit entry after write.** The host MUST refuse; authors MUST
