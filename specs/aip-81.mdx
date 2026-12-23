@@ -23,6 +23,7 @@ layer: host
 | Composes with | [AIP-9](/docs/aip-9) (OPERATOR: the reporting line of an escalation), [AIP-39](/docs/aip-39) (ACTION: where an authorization is checked), [AIP-20](/docs/aip-20) (WORK), [AIP-41](/docs/aip-41) (ROUTINE), [AIP-42](/docs/aip-42) (AGENT: the manifest that carries the agent block), [AIP-54](/docs/aip-54) (refs in `links`), [AIP-60](/docs/aip-60) (SENTINEL: external events that close a commitment), [AIP-65](/docs/aip-65) (DECISION), [AIP-68](/docs/aip-68) (CLERK), [delivery triage](/docs/aip-delivery-triage) (draft) |
 | Amends (see [Required amendments](#required-amendments)) | AIP-7, AIP-41, AIP-42, AIP-80 |
 | Created | 2026-12-11 |
+| Amended | 2026-12-23: owner re-engagement of a silent wait, closing a wait whose subject expired, a snooze that outlives its subject, host closure of an act-on-yes commitment |
 | Reference implementation | [`agentproto/ts` `packages/runtime/src/followups`](https://github.com/agentproto/ts/tree/main/packages/runtime/src/followups). See [Reference Implementation](#reference-implementation). |
 
 ## Abstract
@@ -192,6 +193,8 @@ interface FollowUp {
                                 //   the wait stays open, with no outcome
   ask?: { options: AskOption[]; recommended?: string; ifUnanswered: string }
   presentations?: { count: number; lastAt?: string; nextAt?: string }
+  reengagedAt?: string          // the owner was told, once, that this wait
+                                //   is silent (see Owner re-engagement)
   snoozes?: number
   snoozedUntil?: string
   rerequests?: number           // counted over the lineage
@@ -467,6 +470,7 @@ presents it again on a host-configured schedule, for example:
 represent:
   steps: [PT4H, P1D, P3D]      # delays after the previous presentation
   then: review                  # when steps are exhausted
+  reengage_after: P2D           # optional, see Owner re-engagement
   count_only_active_hours: true
 ```
 
@@ -481,8 +485,8 @@ represent:
 - It is skipped when the wait is snoozed or frozen, and replaced by
   the new state when the subject changed since the last presentation.
 - **The owner is not woken by a re-presentation.** The owner is woken
-  only when the wait closes, when its subject expires, or when the
-  subject changes.
+  only when the wait closes, when its subject expires, when the
+  subject changes, or once when the wait has gone silent (below).
 - When the steps are exhausted the wait joins the **review**: a
   periodic digest section (example: weekly) listing every wait older
   than the last step, one line each, with the wait's own options plus
@@ -492,12 +496,49 @@ represent:
 No published evidence establishes an optimal cadence. A host SHOULD
 measure and tune (see Conformance, metrics).
 
+**Owner re-engagement.** Asking the same thing again does not tell
+anyone why it was not answered. A host MAY configure `reengage_after`
+(example: 2 days). A wait that has an owner is **silent** once that
+delay has passed with no answer, counted from its opening or, after a
+snooze, from the presentation the snooze asked for. When a wait becomes
+silent the host:
+
+1. stops re-presenting it: no step that falls at or after that instant
+   is sent;
+2. sends its owner one notice with reason `silent`, which gives for
+   each wait what was asked, when, and how many times it was presented,
+   and names the owner's other open waits and the owner's previous
+   notice of this kind, so that the owner can see that several waits
+   share one subject;
+3. records `reengagedAt` and moves the wait to the review. The wait
+   stays open, has no outcome, and can still be answered.
+
+This notice is bounded. It is sent once per wait and never again for
+that wait, including after a restart or a later snooze. All silent
+waits of one owner go in one notice, and an owner receives at most one
+such notice per `reengage_after`. Because it is expected to lead to a
+message to the principal, it is held to active hours and uses one unit
+of the principal's daily re-presentation bound. A wait that is snoozed
+or frozen is not silent. A wait without an owner keeps the steps. If
+the notice cannot be delivered after a bounded number of attempts, the
+wait joins the review with the `undelivered` flag.
+
+An owner told that a wait is silent first checks whether the principal
+answered through another channel, whether the request still serves a
+purpose, and whether it can proceed without a human. Only if a question
+remains does it write to the principal: one message per subject,
+whatever the number of waits, that does not copy the ask, and that asks
+what is in the way. The reply is information for the owner. It is not
+an answer to the wait: it leads the owner to cancel, withdraw or
+replace the request. If that message is not answered either, the owner
+sends no other; the wait remains in the review.
+
 **Answers.** Beyond the subject's own options, every wait accepts two
 answers that are not decisions on the subject:
 
 | Answer | Effect |
 |---|---|
-| `snooze:<id>` | One of a small set of host-configured discrete delays (example: tomorrow, in 3 days, in a week). `snoozedUntil` is set; at that instant the wait is presented at once. A host MUST bound snoozes per wait (example: 3), after which the wait joins the review. If the subject would expire before `snoozedUntil`, the host says so in the acknowledgement. |
+| `snooze:<id>` | One of a small set of host-configured discrete delays (example: tomorrow, in 3 days, in a week). `snoozedUntil` is set; at that instant the wait is presented at once. A host MUST bound snoozes per wait (example: 3), after which the wait joins the review. If the subject would expire before `snoozedUntil`, the host says so in the acknowledgement, and the wake of the owner on expiry is deferred to `snoozedUntil`, so that the principal is asked again when they chose to be and not before. |
 | `drop` | The wait closes `dropped`. If its subject is an approval, the host cancels the approval; it does not deny it. |
 
 Discrete options are used because an AIP-80 answer carries an option
@@ -507,7 +548,10 @@ id, not parameters.
 lets the owner proceed, the host opens a commitment for the owner,
 `"act on <title>"`, due within `act_within` (example: 24 hours), in the
 wait's lineage. A yes nobody acts on is the same failure as a question
-nobody answers.
+nobody answers. When the subject is an approval and it becomes
+`consumed` (AIP-7), the yes was used: the host closes that commitment
+`kept`, with the approval as verified evidence. An owner that acts
+without consuming the approval closes the commitment itself.
 
 **Expiry of the subject.** The ledger MUST arm its own timer at the
 subject's expiry instant; it MUST NOT rely on the subject's engine
@@ -518,6 +562,14 @@ fresh subject (same lineage, `rerequests` incremented, bounded by
 `max_rerequests`, example: 2, after which the wait joins the review
 with no live subject), withdraw with a reason, or pursue a path that
 needs no human.
+
+A wait whose subject expired is listed in the review from that moment
+(or from `snoozedUntil`, when it is later), so that it is never open
+and invisible. Before expiry, a wait bound to a subject closes through
+that subject only. After expiry the subject can no longer resolve, so
+the owner or an operator MUST be able to close the wait `withdrawn`,
+with a reason, through `followup_close`. The host still never closes it
+on its own.
 
 The rest of this section (attention budget, digest, absence) is the
 **attention** conformance level (see [Conformance](#conformance)). A
@@ -566,8 +618,9 @@ room and from giving up.
    stays in drafts"), not an act.
 4. No follow-up transition is triggered by the mere passage of time on
    an unanswered wait, other than: a re-presentation, a move to the
-   review, a wake of the owner on subject expiry. None of these acts on
-   the world.
+   review, a wake of the owner on subject expiry, one notice to the
+   owner that the wait is silent. None of these acts on the world, and
+   none lets the owner act on what was asked.
 5. A fallback that another AIP applies when a human does not answer in
    time (for example the default of an [AIP-65](/docs/aip-65) human
    rung that times out) MUST NOT count as the authorizing answer of a
@@ -700,7 +753,7 @@ and disable it where rejects dominate.
 | `followup_list` | List the caller's follow-ups and proposals. |
 | `followup_get` | Read one, with history. |
 | `followup_confirm` / `followup_reject` | Resolve a proposal. |
-| `followup_close` | Close a commitment (`kept`, `released`, `broken`) or withdraw a wait. |
+| `followup_close` | Close a commitment (`kept`, `released`, `broken`) or withdraw a wait (a `question`, or a wait whose subject expired). |
 | `followup_redate` | Push a commitment's due, with a reason, within the bound. |
 | `followup_tune` | Change a tunable value within bounds. |
 
@@ -753,6 +806,11 @@ level requires the ones before it, except that **sweep** requires only
     live presentation per wait, and keeps exhausted waits in the
     review.
 11. Appends snooze, drop and question answers to the audit chain.
+    A host that configures `reengage_after` sends the `silent` notice
+    once per wait, coalesced per owner, in active hours and within the
+    daily bound. Test: on a simulated clock, eleven waits of one owner
+    opened together and left unanswered produce one notice and no
+    presentation after it, also across a restart.
 
 **Attention** (the human's attention):
 
@@ -767,6 +825,7 @@ level requires the ones before it, except that **sweep** requires only
 A host SHOULD publish, per principal and per agent: open waits and
 their median age; share of waits closed by an answer, by drop, by
 withdrawal, and still open at 7 days; presentations per answered wait;
+share of re-engaged waits that then closed, and how;
 commitments `kept`, `kept verified`, `released`, `broken`; idle wakes;
 proposals accepted and rejected.
 
@@ -857,6 +916,14 @@ subject kinds are where those states meet this ledger.
 escalated wait that opened a wait would recurse. A wait's only
 recourse is to stay visible.
 
+**Why the owner, and not one more reminder.** A repeated card measures
+only whether the principal saw it. Silence often has a cause the card
+cannot carry: the target is wrong, the request is too large, a detail
+is unclear, or the answer was already given elsewhere. Only the owner
+knows the context well enough to ask. The notice is limited to one per
+wait because a second message about a first silence would recreate the
+repetition it replaces.
+
 ## Reference Implementation
 
 [`agentproto/ts`](https://github.com/agentproto/ts), package
@@ -867,7 +934,7 @@ recourse is to stay visible.
 | Ledger, record, states, outcomes, lineage counts, durable timers | `types.ts`, `ledger.ts`, `store.ts`, `scheduler.ts` |
 | Projection of AIP-7 approvals into waits, timer at the approval's expiry | `approval-projection.ts` |
 | Wake by identity (`ensureAgentSession`), agent identity = operator label of a root session | `agent-host.ts`, `../agent-identity.ts` |
-| Re-presentation, snooze, review, active hours | `represent.ts` |
+| Re-presentation, owner re-engagement, snooze, review, active hours | `represent.ts` |
 | Agent tools | `tools.ts` |
 
 Known gaps between this draft and the reference, to be closed in one
@@ -889,8 +956,9 @@ direction or the other before Stable:
   `followup:*` AIP-76 events.
 - Record shape: the reference keeps re-presentation state in one
   `represent` object (ordinal, presentations, steps used, snoozes,
-  `snoozedUntil`, review) where this draft has `presentations`,
-  `snoozes` and `snoozedUntil` at the top level.
+  `snoozedUntil`, `reengagedAt`, review) where this draft has
+  `presentations`, `snoozes`, `snoozedUntil` and `reengagedAt` at the
+  top level. Its setting is spelled `reengageAfter`.
 - Audit grammar: this draft writes audit actions as `<entity>:<verb>`
   (`followup:snoozed`), like AIP-7's reach amendment; the reference's
   audit log uses `<entity>.<verb>`. This is AIP-7's open question on
