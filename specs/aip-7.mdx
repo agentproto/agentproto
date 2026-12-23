@@ -2469,8 +2469,10 @@ declarations (of the tool, the action, the app manifest or the rules),
 never from the model or from a caller's field, and a tool by which an
 agent opens a request MUST refuse the field. A part of a compound
 command (§Rules) is a subject too: it has the call's own target and the
-text of the part as match string. A subject equal to the `target`, or
-listed twice, counts once.
+text of the part as match string. Parts are told apart by their text,
+all are resolved, none is merged with the `target`, and they are not
+listed in `subjects` (`payloadHash` already pins the whole command). Any
+other subject equal to the `target`, or listed twice, counts once.
 
 **Resolution.** The host runs §Rules in full, with the same agent and
 input, for the `target` and each subject, each with its own category and
@@ -2532,9 +2534,14 @@ and count for nothing later.
   be complete is not granted with fewer members: it is skipped when the
   request reaches it.
 - **The owner** answers at any stage and wins (§Responders). A member
-  owner brings its own consent only. An owner outside the group gives
+  owner brings its own consent only, for the current step; a member of
+  a later step who answers first settles the request, as at any stage.
+  An owner outside the group gives
   the answer of the request, as at any stage: recorded alone as a
   consent, it ends the request, and the other consents count for nothing.
+- In an `exception` list a group works the same: the one-use yes
+  (§Exceptions, voluntary requests and refusals) exists only once the
+  step is granted. Consents alone create no right.
 - A `personal: true` request has no group.
 
 While a group step is current the record has `pendingResponders`, the
