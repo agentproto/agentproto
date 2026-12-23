@@ -374,7 +374,7 @@
             "manual": { "type": "boolean", "description": "True when the origin conversation cannot be reached." },
             "manualReason": { "type": "string" }
           },
-          "description": "How the answer reaches the conversation that asked. 'delivered' is not 'resumed'; at most one resumption."
+          "description": "How the answer reaches the conversation that asked. Absent while the request is pending. 'delivered' is not 'resumed'; at most one resumption."
         }
       },
       "allOf": [
@@ -385,6 +385,10 @@
         {
           "if": { "properties": { "status": { "const": "consumed" } } },
           "then": { "required": ["consumedAt"] }
+        },
+        {
+          "if": { "properties": { "status": { "const": "pending" } } },
+          "then": { "not": { "required": ["resumption"] } }
         },
         {
           "if": {
@@ -402,7 +406,7 @@
       "properties": {
         "defaults": { "$ref": "#/$defs/approvalRuleLayer" },
         "groups": { "type": "object", "additionalProperties": { "$ref": "#/$defs/approvalRuleLayer" } },
-        "agents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/approvalRuleLayer" } }
+        "agents": { "type": "object", "additionalProperties": { "$ref": "#/$defs/approvalRuleLayer" }, "description": "Keyed by operator reference without its scheme (drafter for operator://drafter). A layer with no extends extends defaults implicitly." }
       },
       "description": "Common layer, group layers and one layer per agent (keyed by operator reference). Not a doctype of its own: it is the shape of the operator's approval settings."
     },

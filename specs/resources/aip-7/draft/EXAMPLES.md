@@ -1082,6 +1082,8 @@ these rules are an operator's choice). Operator references are
 expires) and the human owner, `owner`.
 
 ```yaml
+# Agent layers are keyed by operator reference without its scheme and
+# extend `defaults` implicitly.
 defaults:
   "*": ask
   approver:
@@ -1091,11 +1093,10 @@ defaults:
     "app:crm/read_*": allow
 agents:
   mailer:
-    extends: defaults
+    extends: defaults   # explicit, same as the implicit one
     rules:
       "app:crm/send_mail[audience=internal]": allow
   drafter:
-    extends: defaults
     rules:
       "app:crm/send_mail": { decision: deny, exception: ["operator://crm-reviewer", owner] }
 ```
@@ -1117,6 +1118,16 @@ host appends one line (hashes shortened):
 ```jsonl
 {"$schema":"governance/v1","doctype":"audit-event","seq":40,"ts":"2026-12-23T09:00:00.000Z","actor":{"id":"agent:mailer"},"action":"approval:allowed","subject":{"kind":"target","ref":"app:crm/send_mail"},"input":{"operationId":"op_91e2","rule":"mailer:app:crm/send_mail[audience=internal]"},"prevHash":"1f4c...prior-hash...aa","hash":"b83d...computed...07","hashAlg":"sha256"}
 ```
+
+An `allow` that comes from the declared default, not from a written rule
+(for example a read tool declaring `approval: auto`), opens no request and
+needs no line: a host MAY write an `approval:allowed` line with no rule
+in `input`, and none is required, so the journal is not flooded.
+
+An anonymous caller of `app:crm/send_mail` gets the strictest of (a) every
+matching rule of every layer, here `deny` from `drafter`, and (b) what an
+agent with no layer gets from `defaults`, `ask`: it is refused, with the
+owner as its only responder.
 
 ### 2. Ask
 
@@ -1149,8 +1160,7 @@ responders come from `defaults`. One record, announced to the reviewer only:
     { "who": "owner" }
   ],
   "pendingResponder": "operator://crm-reviewer",
-  "origin": { "conversation": "conv_scout1" },
-  "resumption": { "state": "decided" }
+  "origin": { "conversation": "conv_scout1" }
 }
 ```
 
@@ -1305,13 +1315,13 @@ the owner. It opens a request with `personal: true`, then returns control.
   "reason": "agent-request",
   "responders": [{ "who": "owner" }],
   "pendingResponder": "owner",
-  "origin": { "conversation": "conv_publisher1" },
-  "resumption": { "state": "decided" }
+  "origin": { "conversation": "conv_publisher1" }
 }
 ```
 
 A yes from `operator://crm-reviewer` is refused `personal_only`. When the
-owner answers on a card, the record is `approved`; the host writes the
+owner answers on a card, the record is `approved` and gains
+`resumption: { "state": "decided" }`; the host writes the
 outcome to `conv_publisher1` (`delivered`), the agent acknowledges and
 resumes once (`resumed`, with `resumedAt`). A duplicate delivery or a
 second acknowledgement is ignored. If `conv_publisher1` is gone, the
