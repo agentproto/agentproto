@@ -123,8 +123,11 @@ agent and workflow handles, not a new agent or workflow primitive.
 
 5. **Every UI call is allowlisted, never ambient.** A UI surface never
    gets the reach of the agent that installed the app. Every tool a UI
-   may call is named explicitly in `ui.tools[]` at author time; a host
-   MUST reject any call to a tool id absent from that list before
+   may call is named explicitly at author time: a tool of its own app in
+   `ui.tools[]`, a tool of another app in `ui.crossApp` (see [A screen
+   calling another app](#a-screen-calling-another-app)). A host MUST
+   reject any call to a tool of its own app absent from `ui.tools[]`, and
+   any call to a tool of another app that section does not accept, before
    dispatch, regardless of what the UI's JavaScript asks for.
 
 6. **The bridge degrades gracefully, never silently wrong.** A UI's
@@ -1877,7 +1880,8 @@ A host MUST apply these rules:
    bundles, attributed to the consumer by the host when it starts them.
    For each such session the host behaves as if the AGENT.md had opted in
    to every granted name, exactly, by name. No other caller gains
-   anything: not the consumer's UI (its reach stays `ui.tools`), not an
+   anything: not the consumer's UI (its reach stays `ui.tools`, plus what its
+   `ui.crossApp` declares), not an
    agent of another app, not an external MCP client, not a session that
    only claims to belong to the consumer.
 3. **At the provider's access class.** A granted tool keeps the `access`
@@ -2297,6 +2301,11 @@ host that cannot apply them MUST refuse the call:
    An exposed `write` tool outside the target's `ui.tools` is refused:
    its author has not opened it to a page, and a call across apps MUST
    NOT reach what a direct call from a page of the target would not.
+   This is not a way round the opt-in required of a caller for a `write`
+   entry in [Access classes and default
+   visibility](#access-classes-and-default-visibility): the write goes
+   through the target's `ui.tools`, as a call from the target's own page
+   does, and it opens the `exposes.tools` entry to no further caller.
 4. **An approve tool is refused, unless the host can keep the request.**
    A host MUST refuse a call to an `access: approve` tool, except where
    it is able to keep the approval request for the human who decides
@@ -2494,8 +2503,11 @@ conforming server exposing this route MUST:
 
 ### Tools allowlist enforcement
 
-Every UI-originated tool call MUST be checked against the allowlist the
-app declared at author time (`ui.tools[]`) **before** dispatch. A
+Every UI-originated call to a tool of the UI's own app MUST be checked
+against the allowlist the app declared at author time (`ui.tools[]`)
+**before** dispatch. A call to a tool of another app is not covered here:
+it follows [A screen calling another
+app](#a-screen-calling-another-app). A
 conforming gateway (the reference implementation's `app_tool_call`
 MCP tool, and its HTTP twin) MUST:
 
@@ -2511,7 +2523,9 @@ MCP tool, and its HTTP twin) MUST:
 
 This is the enforcement boundary that makes rule 5 of
 [Design principles](#design-principles) real: the UI's *reach* is
-exactly `ui.tools[]`, never the installing agent's full tool surface,
+exactly `ui.tools[]` for its own app, plus what `ui.crossApp` declares
+and the target's host-side checks accept for others, never the installing
+agent's full tool surface,
 and the check happens on every call — there is no session-level or
 one-time grant that widens it.
 
@@ -3474,8 +3488,8 @@ supersede.
 - **`imported:<alias>/<toolName>` widens the surface a UI can reach into
   an external MCP server.** A host wiring `callImportedTool` MUST apply
   the same allowlist discipline to imported-tool ids as to native ones —
-  `ui.tools[]` is the single allowlist for both namespaces, not two
-  separate trust levels.
+  `ui.tools[]` is the single allowlist for both namespaces of the
+  app's own tools, not two separate trust levels.
 
 - **A CORS-permissive dev bridge is a local-only surface.** `app serve`'s
   and `app dev`'s `Access-Control-Allow-Origin: *` is deliberate for a
