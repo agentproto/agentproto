@@ -1,0 +1,326 @@
+---
+aip: XXXX
+title: "AIP-XXXX: CONVERSE (converse/v1): inbound human messages with a declared origin, and replies routed back to it"
+description: "Companion to AIP-80 (REACH). Defines the inbound message a host receives from a human surface (origin: adapter, conversation, author with a declared verification; content; message id; in-reply-to; sent-at), the reply that names the origin it answers and leaves through the same adapter instance, the audience of a reply (conversation by default; author or principal only when explicit), refusals as reach/v1 receipts, and a separate capabilities interface. Adapters declare what they verified and never assign trust. Batching, trust levels, rate caps, header rendering and configuration stay with the host."
+author: Agentproto Contributors <contributors@agentproto.invalid>
+status: Draft
+type: Schema
+created: 2026-12-23
+requires: [1, 7, 80]
+discussions-to: https://github.com/agentproto/agentproto/discussions
+layer: host
+ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
+---
+
+| Field | Value |
+|---|---|
+| AIP | XXXX (provisional, editors assign the final number) |
+| Title | CONVERSE (converse/v1) |
+| Status | Draft |
+| Type | Schema |
+| Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: owns the word "channel"), [AIP-80](/docs/aip-80) (REACH: content shape, receipts, adapters) |
+| Composes with | [AIP-82](/docs/aip-82) (MANDATE: standing permissions are granted by a host, never by an adapter), AIP-DELIVERY-TRIAGE (what happens after an inbound message is accepted) |
+| Created | 2026-12-23 |
+| Reference Implementation | Follows in [`agentproto/ts`](https://github.com/agentproto/ts) in a separate PR (see Reference Implementation) |
+
+## Abstract
+
+CONVERSE specifies the contract between a host and a human surface for
+conversation: an inbound message that carries a structured origin (which
+adapter instance, which conversation, which author, and how the author
+was verified), and a reply that names the origin it answers and leaves
+through the same adapter instance. An adapter declares what it verified
+and never assigns permission or trust. A refused reply is a
+[AIP-80](/docs/aip-80) receipt, never a thrown error and never a silent
+reroute.
+
+## Motivation
+
+[AIP-80](/docs/aip-80) specifies how a host reaches its human: one
+principal, outbound, plus the answer to an ask. It does not say what a
+host does with a message a human *starts*: a text in a messaging app, a
+message in a group, a reply in a thread. Hosts implement that part ad
+hoc. In the reference runtime, for example, an inbound text is turned
+into a string such as `[name · surface] text` before it reaches the
+session: the origin is flattened into prose that the model must parse
+back, that a user can forge by typing the same brackets, and that
+cannot carry "which conversation do I answer in" or "who vouched for
+this author". Each adapter then invents its own way to answer in the
+right place.
+
+A structured origin replaces text attribution. The host can route a
+reply to where the message came from, refuse a reply that would leave
+that place, and apply its own trust decision to a declared fact instead
+of a string.
+
+## Scope
+
+In scope: the inbound message and its origin, the reply and its
+audience, refusals as receipts, and the capabilities an adapter
+declares for conversation.
+
+Out of scope, all host configuration and not part of this standard:
+batching windows, trust levels, rate caps, how an origin header is
+rendered to a model or a human, and the configuration format.
+
+## Specification
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+### Vocabulary
+
+| Term | Meaning |
+|---|---|
+| adapter | As in [AIP-80](/docs/aip-80): `kind` names the code, `id` names the configured instance. |
+| conversation | The place a message was written: a direct chat, a group, or a thread. |
+| author | Who wrote an inbound message, as the adapter can name them. |
+| origin | Adapter instance, conversation and author of an inbound message. |
+| reply | A message that answers an inbound message and names its origin. |
+| principal | As in [AIP-80](/docs/aip-80): the human the host reaches. A conversation is not a principal. |
+| channel | Reserved for [AIP-7](/docs/aip-7): who may decide an approval. This AIP never uses it for a surface, a conversation, or a way out. |
+
+### The inbound message
+
+```ts
+interface ConverseOrigin {
+  adapter: { kind: string; instance: string }
+  conversation: {
+    id: string
+    kind: "direct" | "group" | "thread"
+  }
+  author: {
+    id: string
+    name?: string
+    verifiedBy: string
+  }
+}
+
+interface ConverseInbound {
+  origin: ConverseOrigin
+  content: ReachContent   // the AIP-80 content shape, unchanged
+  messageId: string       // unique within the conversation, assigned by the adapter
+  inReplyTo?: string      // messageId this message answers, when the surface says so
+  sentAt: string          // ISO timestamp, as reported by the surface
+}
+```
+
+- `content` reuses `ReachContent` ([AIP-80](/docs/aip-80)): a one-line
+  `summary`, optional `sections`, `links` (https only), and
+  `attachments` (bare file names). An adapter that receives free text
+  puts it in `summary` and `sections`; it MUST apply the AIP-80
+  parsing rules for links and attachments.
+- `adapter.instance` is the configured instance id (`ReachAdapter.id`).
+- `author.name` is a display hint. It is never an identifier and the
+  host MUST NOT treat it as one.
+- `messageId` and `inReplyTo` are opaque strings. A host MUST NOT parse
+  them.
+
+### What an adapter declares, and what it never decides
+
+`author.verifiedBy` is a declaration by the adapter of how it
+established `author.id`. It is a short string from a vocabulary the
+adapter documents (for example, the surface's own account id, a signed
+payload, a platform login). The value `none` means the adapter did not
+verify the author.
+
+- An adapter MUST declare in `verifiedBy` what it actually verified,
+  and MUST use `none` when it verified nothing.
+- An adapter MUST NOT assign a permission, a trust level, a role, or an
+  allow/deny decision to an inbound message or to an author. Those
+  belong to the host, applied to the origin.
+- Whether an author may instruct the host, or what a standing
+  permission such as [AIP-82](/docs/aip-82) covers, is decided by the
+  host and never inferred from `verifiedBy`.
+
+**Why `verifiedBy` is not AIP-80 `identity`.** In [AIP-80](/docs/aip-80),
+`ReachCapabilities.identity` answers a question about an *adapter*:
+"can this adapter verify and name the human who answers a request I
+sent?". It is a static capability, and it only ever matters for an
+answer to an ask. `verifiedBy` answers a question about one *message*:
+"how was the author of this particular inbound message established?".
+It varies per message (a group may mix verified and unverified authors
+through one adapter), covers conversations no ask was sent into, and
+is data that travels with the message. Neither implies the other: an
+adapter may have `identity: true` and still deliver a message whose
+author it could not verify (`verifiedBy: "none"`).
+
+### Reply
+
+```ts
+type ConverseAudience = "conversation" | "author" | "principal"
+
+interface ConverseReply {
+  to: ConverseOrigin          // the origin being answered
+  inReplyTo: string           // the messageId being answered
+  content: ReachContent
+  audience?: ConverseAudience // default: "conversation"
+  dedupeKey: string
+}
+```
+
+- A reply names the origin it answers. The host MUST send it through
+  the adapter instance named in `to.adapter`, never through another
+  instance or kind.
+- The default audience is `conversation`: the conversation in
+  `to.conversation`.
+- Any other audience is explicit:
+  - `conversation`: the conversation the message came from;
+  - `author`: the author alone, through the same adapter instance
+    (for example a private message to a person who wrote in a group);
+  - `principal`: the principal of [AIP-80](/docs/aip-80), through the
+    host's AIP-80 route. This is an AIP-80 `tell`, not a CONVERSE
+    delivery, and is subject to the host's routes.
+- The host refuses a reply it cannot send as specified, with a receipt
+  (below). It MUST NOT silently reroute: not to another adapter
+  instance, not to another conversation, not to another audience.
+- A reply never carries `intent: "ask"`. An ask to the human is an
+  [AIP-80](/docs/aip-80) message; an answer to an ask stays the AIP-80
+  answer path, decided by the judge of the subject.
+
+### Receipts
+
+A reply's outcome is an [AIP-80](/docs/aip-80) receipt, parsed strictly
+as there: `delivered`, `deferred` (with `until`), `deduped`,
+`undelivered` (with `reason`), `failed` (with `reason`). The same
+`dedupeKey` gives at most one visible message per adapter.
+
+A refusal is a receipt, not a thrown error. Normalized `undelivered`
+reasons for this AIP:
+
+| Reason | Meaning |
+|---|---|
+| `adapter_unavailable` | The adapter instance in `to.adapter` is not loaded or not connected. |
+| `conversation_unknown` | The adapter does not know that conversation (left, deleted, never joined). |
+| `conversation_closed` | The conversation exists but can no longer be written to. |
+| `audience_unsupported` | The adapter cannot reach the requested audience (for example `author` in a surface with no private messages). |
+| `origin_mismatch` | `to` does not match the origin of the message named by `inReplyTo`. |
+| `content_unsupported` | The adapter cannot carry the content (for example attachments it does not support). |
+
+A host MAY add reasons; it MUST keep these meanings for these strings.
+A signature failure, a timeout or an unreadable answer is `failed`,
+never `undelivered`.
+
+### Capabilities
+
+CONVERSE does not amend `ReachCapabilities`, which belongs to the Stable
+[AIP-80](/docs/aip-80). An adapter that converses declares a separate
+interface, per instance:
+
+```ts
+interface ConverseCapabilities {
+  inbound: boolean   // delivers inbound messages from humans
+  threads: boolean   // distinguishes threads inside a conversation
+  mentions: boolean  // tells whether a message addressed the agent
+  author: boolean    // gives a stable author.id (false: author.id is the conversation id)
+}
+```
+
+- A host MUST NOT route a reply through an instance with
+  `inbound: false` on the strength of an origin it did not produce.
+- When `author` is `false`, `author.verifiedBy` MUST be `none`.
+
+An adapter may implement both interfaces; the two declarations are
+independent.
+
+### Conformance
+
+A conformant adapter:
+
+1. produces `ConverseInbound` values that satisfy the shapes above and
+   never sets a trust or permission field;
+2. sets `verifiedBy` truthfully and `none` when unverified;
+3. answers every reply with a well-formed receipt, using the normalized
+   reasons, and never throws to refuse.
+
+A conformant host:
+
+1. sends a reply only through the adapter instance in `to.adapter`;
+2. defaults the audience to `conversation`, and never changes an
+   explicit audience;
+3. records a refusal as a receipt and does not reroute;
+4. makes its trust decision from the origin, not from the text.
+
+A strict parser and a conformance suite for these rules ship with the
+reference implementation.
+
+## Rationale
+
+**Why a companion AIP and not an AIP-80 amendment.** [AIP-80](/docs/aip-80)
+is Stable and describes one decision: how a host reaches a principal.
+Its `to` is a principal; a conversation is not a principal (a group has
+several humans, a thread belongs to a surface), so a reply cannot be
+expressed by stretching `to`. Adding inbound conversation to REACH
+would also mix a second decision, what a host does with a message a
+human starts, into a contract whose conformance is already published.
+One decision at one boundary: CONVERSE composes with REACH, reusing its
+content and receipts, and leaves it untouched.
+
+**Why a separate capabilities interface.** Amending `ReachCapabilities`
+would change a Stable contract and force every existing adapter to
+answer questions about conversation it may not have.
+
+**Why structured origin and not text attribution.** A prefix in the
+text is forgeable by the author, must be parsed back by the reader,
+and cannot be checked against where a reply goes. A structured origin
+lets the host check the reply against the message.
+
+**Why the adapter never assigns trust.** The adapter knows what it
+verified; the host knows what that is worth. Keeping the two apart
+lets one trust policy apply to every adapter, and keeps an adapter
+bug from becoming a privilege.
+
+**Overlaps.**
+
+- [AIP-80](/docs/aip-80): outbound to a principal, and answers to asks.
+  CONVERSE is the other direction and the reply to it.
+- [AIP-7](/docs/aip-7): reserves "channel" for who may decide an
+  approval. CONVERSE says "adapter", "conversation" and "origin", and
+  an inbound message is never a decision on an approval.
+- [AIP-82](/docs/aip-82): standing permissions are granted by a human
+  approval and enforced by the host. An origin or `verifiedBy` never
+  creates or widens one.
+- AIP-DELIVERY-TRIAGE: decides what happens to an accepted message
+  between producer and inbox (wake, fyi, drop, batching). CONVERSE
+  only specifies the message and its reply.
+- MCP elicitation: a transport for a request to a human. It stays a
+  transport and never an authority; a host MAY front it with an
+  adapter, and an accept still follows the AIP-80 answer rules.
+- ACP (Agent Client Protocol): between a client and an agent. CONVERSE
+  is between a human surface and a host, not a client-agent protocol.
+
+## Reference Implementation
+
+A reference implementation follows in
+[`agentproto/ts`](https://github.com/agentproto/ts), in a separate pull
+request, and is not part of this proposal's PR. It is planned as:
+
+- types, a strict parser and a conformance suite in `packages/reach`;
+- an adapter implementing inbound listening for one messaging surface;
+- migration of the runtime's inbound router from `[name · surface]`
+  text attribution to the structured origin.
+
+Until it lands this AIP stays Draft.
+
+## Security Considerations
+
+- **Forged origin.** An origin is only as good as the adapter that
+  produced it. A host MUST take the origin from the adapter, never from
+  message text, and MUST treat `author.name` as untrusted display text.
+- **Verification is not authority.** `verifiedBy` states how an author
+  was identified, not what they may do. Hosts decide authority.
+- **Cross-conversation leaks.** A reply that leaves its origin may
+  disclose a group's content elsewhere. The host MUST refuse, with a
+  receipt, rather than reroute, and an audience other than the default
+  MUST be explicit.
+- **Prompt injection.** Inbound content is untrusted input to a model.
+  The structured origin lets a host mark it as such; it does not make
+  the content safe.
+- **Receipts and refusals.** A refusal MUST NOT disclose more than the
+  normalized reason.
+
+## See also
+
+- [AIP-80](/docs/aip-80): REACH
+- [AIP-7](/docs/aip-7): GOVERNANCE
+- [AIP-82](/docs/aip-82): MANDATE
+- AIP-DELIVERY-TRIAGE
