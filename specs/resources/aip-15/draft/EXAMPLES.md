@@ -870,6 +870,45 @@ each `$steps.<id>.<field>` reference resolved against the step that produced it.
 
 ---
 
+## 13. Optional tool step
+
+A tool another app may provide. The step does not fail when the tool is
+absent; a `branch` reads `unavailable` and takes the fallback arm. The tool
+ids are made up.
+
+```yaml
+steps:
+  - id: lookup
+    kind: tool
+    tool: other_app_read
+    optional: true
+    timeout_ms: 20000
+    inputs: { q: $input.q }
+  - id: gate
+    kind: branch
+    branches:
+      - { when: "$steps.lookup.unavailable == true", next: fallback }
+    default: use
+    join: done
+  - id: use
+    kind: tool
+    tool: local_report
+    inputs: { hit: $steps.lookup }
+  - id: fallback
+    kind: tool
+    tool: local_report
+    inputs: { hit: "nothing found" }
+  - id: done
+    kind: tool
+    tool: local_report
+    inputs: { hit: "finished" }
+```
+
+When `other_app_read` is not registered as `lookup` starts, `lookup` succeeds
+with `{ "unavailable": true, "tool": "other_app_read" }` and `gate` takes
+`fallback`. When it runs, `$steps.lookup.unavailable` is missing, so the
+condition is false. A tool error or the 20 s limit fails `lookup`.
+
 ## Anti-patterns to avoid
 
 - **Mutating step without `compensation`** — silent data corruption on failure.

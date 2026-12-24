@@ -18,8 +18,8 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/15
 layer: capabilities
 package: "@agentproto/workflow"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/workflow
-version: 1.0.1
-updated: 2026-12-13
+version: 1.1.0
+updated: 2026-12-24
 ---
 
 | Field | Value |
@@ -27,7 +27,7 @@ updated: 2026-12-13
 | AIP | 15 |
 | Title | WORKFLOW (workflow/v1): abstract orchestration manifest |
 | Status | Stable |
-| Version | 1.0.1 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Domain | workflows.sh |
 | Requires | [AIP-7](/docs/aip-7), [AIP-14](/docs/aip-14) (TOOL), [AIP-16](/docs/aip-16) (IO), [AIP-30](/docs/aip-30) (DRIVER), [AIP-58](/docs/aip-58) (RUN — agent step outcome) |
@@ -303,6 +303,41 @@ Exactly one of `tool:` or `action:` MUST be set per step.
 A tool step MAY set `cacheable: true` to cache its output under the run's
 `cacheKey`. Only the step's resolved `inputs` are hashed — never `context`
 or secrets. Default `false`.
+
+A tool step MAY set `optional: true` when the workflow should still run
+where the named tool is not available (for example a tool another app may
+provide). It MUST be a boolean and is valid on a `tool` step only; a host
+MUST refuse anything else when the workflow is defined or compiled. Default
+`false`.
+
+- **Checked when the step starts.** The host asks whether the tool is
+  registered at that moment, not when the workflow is installed or compiled.
+  A host that cannot tell dispatches the step as if it were not optional.
+- **Absent tool.** The step succeeds with the output
+  `{ "unavailable": true, "tool": "<tool id>" }` and the workflow goes on
+  to `next`. That output is never cached, even on a `cacheable` step, so a
+  later run asks again.
+- **What later steps read.** `$steps.<id>.unavailable` is `true` when the
+  tool was absent. When the tool ran, the step's output is the tool's own
+  and has no such key: the reference is missing rather than an error, so it
+  reads as absent in a step input and does not equal `true` in a `branch`
+  condition. A condition that tests absence should compare `== true`.
+- **Only absence is tolerated.** An error from the tool, a refused approval
+  or session, a failure of the registration check itself, a timeout and a
+  cancelled run all fail the step, optional or not. A step without
+  `optional` whose tool is absent fails as before.
+- **One time limit.** The step's `timeout_ms` bounds the registration check
+  and the call together (see below). It expires as a failure of the step,
+  never as an absent tool.
+
+A tool step's `timeout_ms` is a wall-clock cap on that one step's dispatch.
+When it is unset the host applies a default of 600000 (10 minutes), so a
+tool step is never unbounded. On expiry the host aborts the call and the
+step fails with an error naming the step and the elapsed limit (the
+reference implementation: `step '<id>': timed out after <n>ms`). A
+cancelled run aborts the call the same way and keeps its own cancellation
+error. This is separate from, and in addition to, any limit the tool's own
+contract declares.
 
 ```yaml
 # Form A — pin a specific TOOL (locks implementation)
@@ -1115,6 +1150,13 @@ replay is the requirement, failing is a documented limitation until a
 runtime replays from its step journal. No field or wire change; a runtime
 that already matched and timed out conforms.
 
+### Optional tool steps (2026-12-24 revision)
+
+Adds `optional` to a `kind: "tool"` step and states what a tool step's
+`timeout_ms` bounds (see [`kind: "tool"`](#kind-tool)). Purely additive: a
+workflow without `optional` keeps its meaning, and the other step kinds are
+unchanged.
+
 ### Agent step outcome deferred to AIP-58 (2026-09-25 revision)
 
 Adds [AIP-58](/docs/aip-58) to `requires` and defers a `kind: "agent"`
@@ -1213,5 +1255,6 @@ The reference implementation is [`@agentproto/workflow`](https://github.com/agen
 
 | Version | Date | Change |
 |---|---|---|
+| 1.1.0 | 2026-12-24 | Added `optional` on a tool step: a tool that is not registered when the step starts yields `{ unavailable: true, tool }` instead of failing the step. States what a tool step's `timeout_ms` bounds. |
 | 1.0.1 | 2026-12-13 | Execution context (runner, secrets, egress) lives in the DRIVER; Runner / Secrets / Network section and migration table rewritten to agree with Removed. `entry`, `runtime` and `requires` deprecated and accepted during the window. |
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
