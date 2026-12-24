@@ -449,6 +449,49 @@ Each of these edits makes the loader refuse the manifest: an empty `routines`
 array, a `path` of `../ROUTINE.md` or one that does not end in `ROUTINE.md`,
 two entries with id `nightly`, and a key other than `id` and `path`.
 
+## 7c. Hiding an app, and a screen calling another app
+
+A reporting app whose screen reads one tool and writes through another tool of
+a ledger app. It is kept out of the launcher. See [Hiding an app from the
+launcher](../../../aip-53.mdx#hiding-an-app-from-the-launcher) and [A screen
+calling another app](../../../aip-53.mdx#a-screen-calling-another-app).
+
+```md
+---
+schema: app/v1
+id: '@acme/monthly-report'
+name: Monthly report
+version: 0.1.0
+agents: []
+ui:
+  path: .agentproto/ui/index.html
+  hidden: true
+  crossApp:
+    - app: '@acme/ledger-box'
+      tools: [ledger.list_entries, ledger.add_entry]
+---
+```
+
+The ledger app exposes both tools and has opened the writing one to its own
+page:
+
+```yaml
+id: '@acme/ledger-box'
+exposes:
+  prefix: ledger
+  tools:
+    - { id: ledger.list_entries, access: read }
+    - { id: ledger.add_entry, access: write }
+ui:
+  path: .agentproto/ui/index.html
+  tools: [ledger.add_entry]
+```
+
+A host accepts both calls. It refuses `ledger.add_entry` if the ledger app
+removes it from its `ui.tools`, and refuses any call from a screen opened
+through a link token. The report app's agent gains no tool from the
+declaration.
+
 ## 8. A consumer that requires Webpilot's tools
 
 A job-hunting app whose agents drive the user's browser through Webpilot. It

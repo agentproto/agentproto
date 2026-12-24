@@ -11,8 +11,8 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.1.0
-updated: 2026-12-15
+version: 1.2.0
+updated: 2026-12-24
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-15
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.1.0 |
+| Version | 1.2.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -328,11 +328,18 @@ interface AppUiDefinition {
   description?:  string
   tools?:        string[]                   // the ui_tool_call allowlist
   port?:         number                      // preferred local port hint for `app serve`
+  hidden?:       boolean                     // keep the app out of the launcher, see "Hiding an app from the launcher"
+  crossApp?:     AppUiCrossApp[]             // tools of other apps this screen may call, see "A screen calling another app"
   csp?: {
     connectDomains?:  string[]
     resourceDomains?: string[]
   }
   install?:      AppUiInstall                // how the UI installs as a web app, see "Installable UI"
+}
+
+interface AppUiCrossApp {
+  app:    string      // the id of the target app
+  tools:  string[]    // at least one tool id, no duplicates
 }
 
 interface AppUiInstall {
@@ -541,6 +548,22 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     the file exists and is an image is the host's check, made when it
     serves the icon (see [Installable UI](#installable-ui)).
 
+16. **`ui.hidden` is a boolean.** When `ui.hidden` is present it MUST be
+    a boolean. `defineApp` and the loader MUST refuse a definition that
+    violates this.
+
+17. **`ui.crossApp` is closed and checked in shape.** When `ui.crossApp`
+    is present it MUST be an array of entries with no key besides `app`
+    and `tools`. `app` MUST be a non-empty string with no surrounding
+    whitespace, and no two entries MAY name the same app. `tools` MUST
+    be a non-empty array of non-empty strings with no surrounding
+    whitespace and no duplicate, and MUST NOT name `app_tool_call` or
+    `app_link_mint`. `defineApp` and the loader MUST refuse a
+    definition that violates any of these. Whether the target is
+    installed, exposes a tool and lets a screen reach it is not checked
+    here: the host decides it on every call (see [A screen calling
+    another app](#a-screen-calling-another-app)).
+
 ### Emitted layout
 
 `emit(dir)` (equivalently, a conforming host's install/write path) MUST
@@ -593,6 +616,8 @@ ui:                                 # only when `ui` is set
   description: "…"
   tools: [tool_id, ...]
   port: 4173
+  hidden: true                       # only when `ui.hidden` is set
+  crossApp: [{ app: "@owner/other-app", tools: [tool_id, ...] }]   # only when `ui.crossApp` is set
   csp: { connectDomains: [...], resourceDomains: [...] }
   install: { shortName: "…", themeColor: "#…", backgroundColor: "#…", display: standalone, icons: [{ path: "…", sizes: "…" }] }   # only when `ui.install` is set
 artifact: { path: .agentproto/artifact/index.html, title: "…", description: "…" }
@@ -2228,6 +2253,89 @@ for any id; an issued `session` token runs to its own (short) expiry;
 and nothing here authenticates the messaging platform's own
 infrastructure. Signature comparison MUST be constant-time.
 
+### Hiding an app from the launcher
+
+`ui.hidden: true` asks a host to leave the app out of the surfaces that
+offer apps to open, such as a panel launcher. It changes nothing else: the
+app stays installed and listed, and keeps its tools, routines and data.
+Absent or `false`, the app is offered as before. A host that offers apps
+for opening MUST honour it; a host with no such surface ignores it. It is
+not an access control: it hides an entry and grants or removes no right,
+and a screen of a hidden app is served like any other.
+
+### A screen calling another app
+
+`window.McpApp`'s `callTool` reaches the tools of the screen's own app
+only. `ui.crossApp` lets a screen call chosen tools of another installed
+app, read or write, through a separate bridge operation (the reference
+bridge names it `callAppTool(appId, tool, args)`). It is a list of
+`{ app, tools }`, kept apart from `requires.apps` and naming tools only,
+never workflows:
+
+```yaml
+ui:
+  path: .agentproto/ui/index.html
+  crossApp:
+    - app: "@acme/ledger-box"
+      tools: [ledger.list_entries, ledger.add_entry]
+```
+
+A host that serves such a call MUST apply all of the following, and a
+host that cannot apply them MUST refuse the call:
+
+1. **The host decides, on each call.** It MUST evaluate every call on the
+   server side, when it is made. It MUST NOT accept the decision, or the
+   declaration, from the page.
+2. **The caller declares, the target exposes.** The call is accepted only
+   when the calling app lists the target app and the tool in
+   `ui.crossApp` and the target app lists the tool in its own
+   `exposes.tools` ([Exposed tools and
+   resources](#exposed-tools-and-resources)). Either one missing, the
+   call is refused.
+3. **A write tool must also be open to a page.** When the tool is
+   `access: write`, the target MUST also list it in its own `ui.tools`.
+   An exposed `write` tool outside the target's `ui.tools` is refused:
+   its author has not opened it to a page, and a call across apps MUST
+   NOT reach what a direct call from a page of the target would not.
+4. **An approve tool is refused, unless the host can keep the request.**
+   A host MUST refuse a call to an `access: approve` tool, except where
+   it is able to keep the approval request for the human who decides
+   ([AIP-7](/docs/aip-7)). That ability is the host's own permission to
+   give; no declaration in an `APP.md` grants it. The reference host
+   does not have it in this version and always refuses.
+5. **A link token never opens another app.** A request carrying a link
+   session token ([The 2026-11-30 link-token
+   amendment](#the-2026-11-30-link-token-amendment-draft)) or a device
+   token MUST be refused for a call across apps, including one aimed at
+   the token's own app: the call is refused, not narrowed. The token
+   stays limited to its own app.
+6. **Every control is the target's.** Once accepted, the call takes the
+   path a direct call to the target takes, and every check applies to
+   the target app and never to the caller: origin and bearer checks,
+   operator settings on exposed tools, availability of the target's
+   data, its deny and allow lists. Only the ids in the target's
+   `exposes.tools` are reachable; a host's own tools (data plane,
+   install, discovery) never are.
+7. **The agent gets nothing.** `ui.crossApp` MUST NOT add a tool or a
+   grant to the calling app's agent, and MUST NOT be read as a
+   `requires.apps` grant. It opens no path for the app's agent.
+8. **The origin is declared, not proven.** The calling app is the one
+   the page names. Where the host serves several apps under one origin,
+   any page of that origin can name any app, so the declaration states
+   what a well-behaved screen does and makes the link between two apps
+   visible; it is not a partition between pages. Rule 3 is what keeps
+   this safe: a `write` tool is reachable across apps only if a direct
+   call from a page already reaches it.
+9. **A host that cannot apply these rules refuses.** A host that does
+   not apply this section, or whose surface cannot (for example a panel
+   embedded in another host, where the page's call is relayed elsewhere
+   and no check is made), MUST refuse the call and MUST NOT fall back
+   to an unchecked one.
+
+A host SHOULD record, for each call that reaches the decision, the
+calling app, the target app, the tool and the outcome, and SHOULD NOT
+record arguments or results.
+
 ### Installable UI
 
 A host that serves a UI surface over HTTP MUST also serve it as an
@@ -3237,6 +3345,12 @@ work around. The `schema: app/v1` string is unchanged.
 
 **`access` amendment (2026-11-28).** Purely additive: `access` is a new OPTIONAL frontmatter field; an `APP.md` without it is unaffected. A host built against the earlier schema rejects an `APP.md` that carries it, since the manifest is closed.
 
+**`ui.hidden` and `ui.crossApp` amendment (2026-12-24).** Purely additive:
+both are new OPTIONAL keys of the `ui` block, and a `ui` block without
+them keeps its meaning. A host built against the earlier schema rejects an
+`APP.md` carrying either, since `ui` is closed; the schema string
+`app/v1` is unchanged.
+
 **`ui.install` amendment (2026-11-27).** Purely additive: `ui.install` is
 a new OPTIONAL key of the `ui` block, and a `ui` block without it keeps
 its meaning. The rule that a host serves a manifest for every app with a
@@ -3576,3 +3690,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
 | 1.1.0 | 2026-12-15 | Added optional published record schemas and named storage requirements. |
+| 1.2.0 | 2026-12-24 | Added optional `ui.hidden` (leave the app out of the launcher) and `ui.crossApp` (tools of other apps a screen may call, with the rules a host applies on each call). |
