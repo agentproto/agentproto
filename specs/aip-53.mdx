@@ -11,8 +11,8 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.2.0
-updated: 2026-12-24
+version: 1.3.0
+updated: 2026-12-25
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-24
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -507,17 +507,19 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
 
 13. **`requires` takes one of two forms, and `apps` entries are closed.**
     When `requires` is present it MUST be either an array of non-empty
-    strings or an object with no key besides `browser`, `fs`, `gpu`,
-    `secrets` and `apps`, where `browser`, `fs` and `gpu` are booleans and
-    `secrets` is an array of non-empty strings. Each `apps` entry MUST be
+    strings or an object with no key besides `agentproto`, `browser`, `fs`,
+    `gpu`, `secrets` and `apps`, where `agentproto` is a
+    `major.minor.patch` string with no suffix and no leading zero,
+    `browser`, `fs` and `gpu` are booleans and `secrets` is an array of
+    non-empty strings. Each `apps` entry MUST be
     a non-empty string or an object with a non-empty `id` and no key
     besides `id`, `version`, `workflows` and `tools`; two entries MUST NOT
     name the same `id`. `version` MUST be an exact, caret or tilde range,
     `workflows` an array of non-empty strings, and `tools` an array of
     MCP names (`<prefix>_<n>`, at most 64 characters). `defineApp` and the
     loader MUST refuse a definition that violates any of these. Checks
-    that need the installed provider (every `tools` name exposed by it)
-    belong to the host and run when it installs or reloads the app (see
+    that need the installed provider (every `tools` name exposed by it) or
+    the host's own release belong to the host (see
     [Requirements](#requirements-requires)).
 
 14. **`boundaries` is closed and checked at load.** When `boundaries` is
@@ -612,7 +614,7 @@ workflows:
     path: .agentproto/workflows/workflow-id/WORKFLOW.md
 workspace: "@owner/workspace-id"   # only when `workspace` is set
 requires: ["@owner/other-app"]     # only when `requires` is set: a list of ids, or
-                                   # { browser, fs, gpu, secrets, apps }, see "Requirements"
+                                   # { agentproto, browser, fs, gpu, secrets, apps }, see "Requirements"
 ui:                                 # only when `ui` is set
   path: .agentproto/ui/index.html
   title: "…"
@@ -1766,6 +1768,7 @@ requires: ["@acme/browser-host"]
 
 | Key | Type | Meaning |
 |---|---|---|
+| `agentproto` | string | Oldest agentproto release the app runs on, see [Minimum release](#minimum-release-requiresagentproto). |
 | `browser` | boolean, default `false` | Needs the user's real browser. |
 | `fs` | boolean, default `false` | Needs the user's local filesystem beyond the app data dir. |
 | `gpu` | boolean, default `false` | Needs a GPU. |
@@ -1778,6 +1781,7 @@ attaches no enforcement to them.
 
 ```ts
 type AppRequires = string[] | {
+  agentproto?: string     // a release, "2.1.0": that one or any later one
   browser?: boolean
   fs?:      boolean
   gpu?:     boolean
@@ -1807,6 +1811,57 @@ requires:
 
 In this section the app that declares `requires` is the **consumer** and
 the app an `apps` entry names is the **provider**.
+
+#### Minimum release (`requires.agentproto`)
+
+`agentproto` names the oldest agentproto release the app runs on:
+
+```yaml
+requires:
+  agentproto: "2.1.0"
+```
+
+It is a full `major.minor.patch` release and a minimum, not a range: that
+release and every later one satisfy it, a later major included. The loader
+MUST refuse any other shape. Omitted, the app declares no minimum.
+
+The host compares it with its own release. A prerelease or build suffix on
+the host's release is ignored, as for `apps[].version`: `2.1.0-rc.1`
+satisfies `2.1.0`. A host that is older, or that
+cannot tell which agentproto release it corresponds to, does not satisfy
+it. Such a host:
+
+- MUST refuse to install the app, to update it to that version, or to
+  reload it from that manifest. A refusal MUST leave an app that is
+  already installed as it was, with its data.
+- MUST refuse a new start of an app that is already installed, for example
+  after the host went back to an older release. That means `app_run`,
+  its services, its own tools and the tools it exposes, `app_call` to one
+  of its workflows, and every other run of its workflows, whether a
+  person, a routine, a schedule or a retry starts it.
+- MUST NOT uninstall the app or remove its data because of this. The app
+  starts again once the host is recent enough.
+- MAY keep serving the app's page, with the host tools and the imported
+  tools its `ui.tools` lists. That is not read-only: those that write
+  still write.
+
+A session the app opened before is not a new start: a host MAY continue
+it. Its calls to the app's own and exposed tools, `app_call` to the app's
+workflows and runs of them are still refused. A host MAY still run the
+app's setup steps.
+
+The refusal MUST name the release the app needs and, when the host knows
+it, the host's own release.
+
+A development build MAY count as the release it is about to become. It
+SHOULD then show that release where it reports its version.
+
+A host that predates this key refuses the manifest when it reads it,
+because the `requires` object is closed, and its message names the key,
+not a release. A page that offers the app SHOULD therefore state the
+release it needs. Such a host compares nothing when it starts an app that
+is already installed: the protection begins with the first release that
+knows the key.
 
 #### `apps` entries
 
@@ -1948,7 +2003,8 @@ range (reference: `app_apply`).
 MUST refuse the call, with a distinct error for each case, when the
 consumer is not installed, when it declares no `apps` entry for the
 provider, when the workflow is not in that entry's `workflows`, when the
-provider is not installed, when the workflow is not in the provider's
+provider is not installed, when the host does not satisfy the provider's
+`requires.agentproto`, when the workflow is not in the provider's
 `exposes.workflows`, or when the provider's version does not satisfy the
 entry's `version`. Unlike `tools`, `workflows` is checked when a call is
 made, not at install: a grant applies to every session the consumer's
@@ -1961,9 +2017,10 @@ does not authenticate which app is calling.
 
 [`APP.schema.json`](https://github.com/agentproto/agentproto/tree/main/specs/resources/aip-53/draft)
 expresses both forms of `requires` with `oneOf`, the closed object and the
-closed `apps` entry, the three `version` shapes, and the shape of an MCP
-name in `tools` (`<prefix>_<n>`, at most 64 characters). It cannot express
-the checks that need the installed provider (every `tools` name exposed
+closed `apps` entry, the three `version` shapes, the shape of
+`agentproto`, and the shape of an MCP name in `tools` (`<prefix>_<n>`, at
+most 64 characters). It cannot express the comparison with the host's own
+release, the checks that need the installed provider (every `tools` name exposed
 by it, every `workflows` id in its `exposes.workflows`, the version
 satisfied) or two `apps` entries with the same `id`. The host is the
 authority on those (conformance rule 13).
@@ -3359,6 +3416,13 @@ work around. The `schema: app/v1` string is unchanged.
 
 **`access` amendment (2026-11-28).** Purely additive: `access` is a new OPTIONAL frontmatter field; an `APP.md` without it is unaffected. A host built against the earlier schema rejects an `APP.md` that carries it, since the manifest is closed.
 
+**`requires.agentproto` amendment (2026-12-25).** Purely additive:
+`agentproto` is a new OPTIONAL key of the object form of `requires`, and a
+`requires` without it keeps its meaning. A host built against the earlier
+schema rejects an `APP.md` carrying it, since the object is closed: the app
+is not installed there, which is also what the key asks for. The schema
+string `app/v1` is unchanged.
+
 **`ui.hidden` and `ui.crossApp` amendment (2026-12-24).** Purely additive:
 both are new OPTIONAL keys of the `ui` block, and a `ui` block without
 them keeps its meaning. A host built against the earlier schema rejects an
@@ -3705,3 +3769,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | 1.0.0 | 2026-12-11 | Promoted to Stable; Reference Implementation section added. |
 | 1.1.0 | 2026-12-15 | Added optional published record schemas and named storage requirements. |
 | 1.2.0 | 2026-12-24 | Added optional `ui.hidden` (leave the app out of the launcher) and `ui.crossApp` (tools of other apps a screen may call, with the rules a host applies on each call). |
+| 1.3.0 | 2026-12-25 | Added optional `requires.agentproto`, the oldest agentproto release an app runs on, with what an older host refuses. |
