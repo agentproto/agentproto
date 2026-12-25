@@ -1440,7 +1440,9 @@ agents:
       "app:tickets/label": notify
 ```
 
-Three calls run with no card. The owner finds one unread notice:
+Three calls run with no card: one call, then another one twice. The owner
+finds two unread notices, since different calls are never grouped. The
+second is:
 
 ```json
 {
@@ -1448,28 +1450,19 @@ Three calls run with no card. The owner finds one unread notice:
   "agent": "operator://gardener",
   "target": "app:tickets/label",
   "policyRuleIds": ["gardener:app:tickets/label"],
-  "calls": [
-    {
-      "operationId": "op_b101",
-      "at": "2026-12-25T09:00:00.000Z",
-      "preview": { "ticket": "T-201", "label": "duplicate" }
-    },
-    {
-      "operationId": "op_b117",
-      "at": "2026-12-25T09:04:00.000Z",
-      "preview": { "ticket": "T-204", "label": "needs-repro" }
-    }
-  ],
-  "missing": 1,
-  "firstAt": "2026-12-25T09:00:00.000Z",
+  "inputHash": "3c9d5e7f1a2b4c6d8e0f123456789abcdef0123456789abcdef0123456789abc",
+  "preview": { "ticket": "T-204", "label": "needs-repro" },
+  "operationIds": ["op_b117", "op_b118"],
+  "missing": 0,
+  "firstAt": "2026-12-25T09:02:00.000Z",
   "lastAt": "2026-12-25T09:04:00.000Z",
-  "count": 3
+  "count": 2
 }
 ```
 
-Marking it read, having seen `count: 3`, sets `readAt` and nothing else.
-A fourth call then starts a new notice. Had the host been unable to write a
-notice, the call would have asked.
+Marking it read, having seen `count: 2`, sets `readAt` and nothing else.
+A later identical call then starts a new notice. Had the host been unable
+to write a notice, the call would have asked.
 
 ---
 
@@ -1561,7 +1554,10 @@ line, run in the session's directory.
 | `git push origin topic \` then `main` on the next line | unknown |
 | `git push origin topic > out.txt` | unknown |
 | `git push origin topic 2>&1 \| tail -5` | unknown |
+| `git push origin HEAD 2>&1 \| git symbolic-ref HEAD refs/heads/main` | unknown |
 | `git push origin HEAD & git symbolic-ref HEAD refs/heads/main` | unknown |
+| `git push origin topic && echo done` | unknown |
+| `git push origin main && echo done` (the first part) | `true` |
 | `sudo git push origin topic` | unknown |
 | `git commit -m wip && git push` (the second part) | unknown |
 | `git status` | unknown |
@@ -1574,7 +1570,8 @@ The same setup with one change:
 | `remote.origin.push=main:refs/heads/staging` | `git push origin main` | `true` |
 | `push.default=upstream`, upstream of `main` is `dev` | `git push origin +main` | `true` |
 | same, `remote.origin.push=main`, `main` checked out | `git push` | `true` |
-| `push.default=upstream`, `branch.main.merge` set, no `branch.main.remote` | `git push origin main` | `true` |
+| same, `remote.origin.push=refs/heads/main`, `main` checked out | `git push` | `true` |
+| `push.default=upstream`, `branch.main.merge=refs/heads/dev`, no `branch.main.remote` | `git push origin main` | `true` |
 | `push.default=upstream`, two `branch.main.merge` values | `git push origin main` | `true` |
 | `refs/heads/alias` is a symbolic ref to `main` | `git push origin alias` | unknown |
 | `HEAD` names that `alias` | `git push origin HEAD` | `true` |
@@ -1605,7 +1602,7 @@ The same setup with one change:
   {
     "source": "notice",
     "id": "ntc_01",
-    "openedAt": "2026-12-25T09:00:00.000Z"
+    "openedAt": "2026-12-25T09:02:00.000Z"
   }
 ]
 ```
