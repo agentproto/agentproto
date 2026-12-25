@@ -11,8 +11,8 @@ discussions-to: https://github.com/agentproto/agentproto/discussions/62
 layer: primitives
 package: "@agentproto/review"
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/review
-version: 1.0.0
-updated: 2026-12-11
+version: 1.1.0
+updated: 2026-12-25
 ---
 
 | Field | Value |
@@ -21,7 +21,7 @@ updated: 2026-12-11
 | Title | REVIEW (review/v1): attested verdicts over a content range |
 | Author | Jeremy André &lt;jeremy@agentik.net&gt; |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-15](/docs/aip-15) (WORKFLOW: the execution shape a review binding compiles to), [AIP-46](/docs/aip-46) (SESSION: the reviewer child sessions agent lanes run in), [AIP-54](/docs/aip-54) (REF: the artifact-reference model a future PACK AIP is expected to reuse for review packs) |
 | Composes with | [AIP-7](/docs/aip-7) (GOVERNANCE — where an organisation's merge policy consumes an attestation), [AIP-36](/docs/aip-36) (SANDBOX — the confinement a host SHOULD put around command lanes and reviewer sessions, and the inline form an agent check's `sandbox` field reuses), [AIP-65](/docs/aip-65) (DECISION — a host MAY pick a binding with a decision and the attestation records which one) |
@@ -766,6 +766,71 @@ The reference CLI's `review run` maps these to exit codes: `0` pass, `1`
 block, `2` incomplete (also a cancelled run and an unreachable host), `3`
 could not run, `64` usage error.
 
+#### Review loop
+
+A host MAY offer a bounded **review loop** over a review run: review, send a
+`block` back to the session that authored the change, review again. A host
+that does not offer it remains conformant.
+
+A loop has a maximum of 1 to 5 **rounds** and a named **author session**.
+Starting one does not block the caller.
+
+**Author session.** The caller MUST hold the right to prompt it, and that
+right is checked before every send. The session MUST be live and work in the
+reviewed checkout.
+
+**Rounds.** Each round is an ordinary review with its own attestation.
+
+- The first round fixes the base. That round may be a cached verdict.
+- Every round reads the whole range `baseSha..headSha`. No lane composes onto
+  an earlier passing attestation (§Composition), and a cached attestation
+  that holds a composed lane is not reused (§Cache rule).
+- The first round also fixes the rules: `manifestSha`, the review id, the
+  binding, and the rubric and pack digests. A later round under different
+  rules MUST stop the loop, whatever its verdict.
+- Scripts run by command checks are not fixed. They belong to the reviewed
+  range.
+
+**After a round.** A `pass` ends the loop only if `HEAD` is still the
+attested commit and no tracked file has uncommitted changes.
+
+Only `block` sends findings to the author. The findings are:
+
+- each on one line;
+- bounded in size;
+- marked as review output, not as instructions from the owner;
+- sent as an automated prompt, not a human one.
+
+The host then waits for the end of the turn that this message starts, at most
+60 minutes from the send. The next round runs only if `HEAD` is a new commit
+that descends from the reviewed head, on the same branch. Uncommitted changes
+are not a new head.
+
+**Stops.** The loop stops on any of the following:
+
+| About | The loop stops on |
+|---|---|
+| Verdict and rounds | `pass`; the round limit; an `incomplete` verdict; a failed or superseded round; changed review rules |
+| Checkout | a moved head; a dirty checkout; an unchanged head; a rewritten history; a changed branch |
+| Author | an ended or unresponsive author; a failed or interrupted author turn |
+| Host and caller | a withdrawn access right; an internal error; a cancel |
+
+**Cancel.** Cancelling stops the running review and the wait, and withdraws a
+message not yet started. It never kills the author session. The following
+MUST NOT cancel a loop that they did not start:
+
+- the author session;
+- any session launched from it, directly or not;
+- a caller whose launch chain the host cannot read in full.
+
+**Human request.** Every stop other than `pass` and cancel opens one request
+for a human ([AIP-7](/docs/aip-7) `approver: human`), which no delegate may
+answer. Answering it only acknowledges it: it merges nothing and changes no
+verdict.
+
+**Loop state** need not survive a host restart. A host that loses it MUST
+report the loop as unknown, never as running.
+
 ### The attestation
 
 Canonical schema: [`ATTESTATION.schema.json`](https://github.com/agentproto/agentproto/tree/main/specs/resources/aip-62/draft/ATTESTATION.schema.json).
@@ -879,7 +944,8 @@ host MUST return a cached attestation only if **all** hold:
 
 A `block` verdict is cacheable: an unchanged range that failed still fails.
 A caller MAY bypass the cache (`nocache`), which also disables composition.
-A cached attestation is not re-signed and is returned as recorded.
+A cached attestation is not re-signed and is returned as recorded. A review
+loop reuses fewer cached attestations (§Review loop).
 
 #### Annotations
 
@@ -1039,7 +1105,8 @@ compose from. A future version MAY additionally trust a prior attestation
 signed by a key in an `allowed_signers` file. That path is not defined by
 v1.
 
-`nocache` implies no composition. Composition is on by default.
+`nocache` implies no composition. Composition is on by default, and off in
+every round of a review loop (§Review loop).
 
 ### Verification
 
@@ -1137,6 +1204,12 @@ tools are `review_run`, `review_status`, `review_cancel`, `review_ledger`,
 annotations and never modifies an attestation. The set of tools is
 informative; the behaviors above are normative.
 
+The reference host starts a review loop (§Review loop) with `review_run`'s
+`loop: { maxRounds, workerSessionId }`, which requires `wait: false` and
+refuses a pinned `head` and `compose: true`. `review_status` and
+`review_cancel` accept the loop id. The right to prompt is the right to call
+`agent_prompt` on the author session.
+
 ## Example
 
 The complete example set, with schemas, is in
@@ -1195,6 +1268,7 @@ attestation with a composed lane, are in `EXAMPLES.md`.
 | Attestation, fold, canonical JSON | `packages/review/src/types.ts`, `attestation.ts`, `verdict.ts`, `canonical-json.ts` |
 | Runner, reviewer host, ledger | `packages/runtime/src/review-runner.ts`, `review-reviewer-host.ts`, `review-ledger.ts` |
 | Signing, composition | `packages/runtime/src/review-signing.ts`, `review-compose.ts` |
+| Review loop | `packages/runtime/src/review/loop.ts` |
 | CLI verbs (`run`, `verify`, `init`, …) | `packages/cli/src/commands/review.ts`, `review-init.ts`, `docs/cli/verbs/review.md` |
 
 ## Backward compatibility
@@ -1204,6 +1278,10 @@ existing AIP (the agent check's `sandbox` field reuses AIP-36's existing
 inline form rather than adding a new one to AIP-36 itself). It codifies the
 behavior shipped in `@agentproto/review`, `@agentproto/runtime`, and
 `@agentproto/cli`, including signing, composition, and packs.
+
+The review loop (1.1.0) is an optional host behavior. It changes neither the
+manifest, the attestation, nor any schema, and a run outside a loop behaves
+as before. A host that does not offer it remains conformant.
 
 The attestation evolves additively within
 `review.attestation/v1`: `attestor.signature`, `packs`,
@@ -1301,6 +1379,17 @@ and presets are part of the manifest and invalidate it through
 `manifestSha`. Composition takes a prior only from the host's own ledger and
 requires the same manifest, binding, base, rubric, and pack digest, so it
 cannot launder a `pass` from a different rule set.
+
+**Review loop.** The author of the change takes part in the loop. The first
+round fixes the manifest, rubric, and pack digests, so editing one of them
+during the loop stops it instead of loosening the review. Command-check scripts are not fixed, so a `pass`
+reached after the author changed one reflects the changed script. The cancel
+rule keeps the author from removing the stop, and with it the human request.
+Loop state that is lost on a restart takes a pending stop with it. Findings
+are model text: keeping each on one line, bounded, and marked as review
+output limits what injected text can imitate, but does not make it
+trustworthy. The reference host treats a caller with no session identity as
+the operator, who may cancel any loop. That is not authentication.
 
 **Attestation contents.** Findings, summaries, and command-output tails
 in an attestation are derived from the repository and reviewer output and
@@ -1445,3 +1534,4 @@ attestation and how to verify it; it does not define policy.
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
+| 1.1.0 | 2026-12-25 | Added an optional, bounded review loop: up to 5 rounds with a named author session, each reading the whole range under the rules of the first round, and one human request on a stop other than `pass` or cancel. |
