@@ -1463,29 +1463,28 @@ asked.
 
 ## 16. A rule that depends on a fact
 
-`shipper` pushes on its own from a branch that is not protected, asks
-everywhere else, and always asks before pushing a change of the release
-keys.
+`shipper` pushes on its own when no destination is protected, asks
+otherwise, and asks whenever its checkout changes the release keys.
 
 ```yaml
 agents:
   shipper:
     rules:
-      "app:repo/push":
-        - { decision: allow, when: { field: git.protected_branch, eq: false } }
+      "harness:cli-agent/Bash(git push*)":
+        - { decision: allow, when: { field: git.push_protected, eq: false } }
         - { decision: ask, when: { field: git.changed_paths, contains: "release/keys.pub" } }
         - ask
 ```
 
 | Facts | Verdict | Why |
 |---|---|---|
-| protected `false`, path not changed | `allow` | The `allow` condition holds |
-| protected `false`, path changed | `ask` | Two conditions hold; the stricter wins |
-| protected `true`, path not changed | `ask` | Both conditions are false; the plain rule speaks |
-| repository unreadable | `ask` | The `allow` does not apply |
+| push_protected `false`, keys unchanged | `allow` | The `allow` condition holds |
+| push_protected `false`, keys changed | `ask` | Two conditions hold; the stricter wins |
+| push_protected `true`, keys unchanged | `ask` | Both conditions are false; the plain rule speaks |
+| push_protected unknown | `ask` | The `allow` does not apply |
 
-With `not` instead: `{ not: { field: git.protected_branch, eq: true } }`
-is `unknown`, not `true`, when the repository cannot be read, so it allows
+With `not` instead: `{ not: { field: git.push_protected, eq: true } }` is
+`unknown`, not `true`, when the destination cannot be read, so it allows
 nothing. The request records what was read:
 
 ```json
@@ -1493,21 +1492,69 @@ nothing. The request records what was read:
   "$schema": "governance/v1",
   "doctype": "approval-request",
   "id": "apr_9d02b4",
-  "kind": "app-tool:app:repo/push",
-  "title": "Push fix-typo",
-  "target": "app:repo/push",
+  "kind": "harness-tool:cli-agent/Bash",
+  "title": "git push origin HEAD:main",
+  "target": "harness:cli-agent/Bash",
   "payloadHash": "0a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef",
   "status": "pending",
   "requestedBy": { "sessionId": "ses_shipper1" },
   "channels": ["ui_card"],
   "requestedAt": "2026-12-25T10:00:00.000Z",
-  "policyRuleId": "shipper:app:repo/push",
+  "policyRuleId": "shipper:harness:cli-agent/Bash(git push*)",
   "facts": {
-    "git.protected_branch": false,
-    "git.changed_paths": ["docs/guide.md", "release/keys.pub"]
+    "git.push_protected": true,
+    "git.changed_paths": ["docs/guide.md"]
   }
 }
 ```
+
+### Reference cases for `git.push_protected`
+
+The setup: protected branches `[main]`; one remote, `origin`; local
+branches `main` and `topic`; a local tag `v1.0`; `topic` checked out with
+upstream `origin/topic`; no push setting. Each command is the whole line.
+
+| Command | Value |
+|---|---|
+| `git push` | `false` |
+| `git push origin topic` | `false` |
+| `git push origin HEAD` | `false` |
+| `git push origin HEAD:refs/heads/topic` | `false` |
+| `git push origin HEAD:main` | `true` |
+| `git push origin HEAD:heads/main` | `true` |
+| `git push origin +main` | `true` |
+| `git push origin :main` | `true` |
+| `git push origin --delete main` | `true` |
+| `git push origin main topic` | `true` |
+| `git push --all origin` | `true` |
+| `git push --follow-tags origin main` | `true` |
+| `git push --tags origin topic` | unknown |
+| `git push origin v1.0` | unknown |
+| `git push origin HEAD:refs/tags/v2` | unknown |
+| `git push origin HEAD:brand-new` | unknown |
+| `git push origin :` | unknown |
+| `git push --mirror origin` | unknown |
+| `git push --dele origin main` | unknown |
+| `git push https://example.com/repo.git topic` | unknown |
+| `git -c push.default=current push` | unknown |
+| `GIT_DIR=other git push` | unknown |
+| `git push origin topic 2>&1` | unknown |
+| `git commit -m wip && git push` (the second part) | unknown |
+| `git status` | unknown |
+
+The same setup with one change:
+
+| Change | Command | Value |
+|---|---|---|
+| `push.default=upstream`, upstream of `topic` is `main` | `git push` | `true` |
+| same | `git push origin topic` | `true` |
+| same | `git push origin HEAD` | `false` |
+| upstream of `topic` is `main`, `push.default` unset | `git push` | unknown |
+| `remote.origin.push=refs/heads/topic:refs/heads/main` | `git push` | `true` |
+| same | `git push origin topic` | `true` |
+| `HEAD` detached | `git push` | unknown |
+| same | `git push origin HEAD` | unknown |
+| same | `git push origin HEAD:topic` | `false` |
 
 ---
 
