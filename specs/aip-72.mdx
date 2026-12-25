@@ -573,17 +573,19 @@ A **moment** is one of:
 | `outgoing` | a text the session is about to send to someone: a message, a comment, a published note |
 | `spawn` | the task a new session is started with; empty when there is none |
 
-The **owner** is the person whose memory the store holds. The **moment
-block** is built from one moment, its text and the scope of the session
-(for `spawn`, the new session). It does not depend on
+The **owner** is the person whose memory the store holds or, in a store
+that serves several people, the person the session works for. The
+**moment block** is built from one moment, its text and the scope of the
+session (for `spawn`, the new session). It does not depend on
 `capabilities.memory.inject`.
 
 An `owner-turn` block is handed over before the model answers, and a
 `spawn` block at the start of the new session. An `outgoing` block is
-handed over in the answer when the session asks for recall before sending,
-and otherwise with the result of the send. By itself it never holds or
-delays a send and causes no new evaluation; only `enforce` holds a text
-(section 11).
+handed over in the answer when the session asks for recall before
+sending, and otherwise with the result of the send. By itself it never
+holds or delays a send and causes no new evaluation; only `enforce` holds
+a text (section 11). Only a send runs the checks and journals `fired`;
+asking for the block beforehand does neither.
 
 **Candidates.** The items for which recall is in effect (section 11), that
 list this moment, and that the session could be shown in its digest: in
@@ -615,18 +617,19 @@ Inside a group, items are ordered by their number of `reminded` events
 to `updated_at`, an item with neither coming last; then by `id`, ascending
 by code point.
 
-**Bound.** The whole block, any delimiter and heading included, is at most
-2,048 bytes of UTF-8 and at most 12 lines. An entry carries what a digest
-entry carries, and is included whole or not at all. Items are taken in
-order. An item enters only if the block stays within both limits with it
-**and** with the count line that would be needed if every following item
-were omitted, counting those already omitted plus those following (no line
-when that total is zero). Otherwise it is omitted and the next item is
-tried. When any item is omitted, the last line of content says how many; a
-host words that line so that a smaller number never makes it longer. When
-no item enters, the block holds only the count line besides its delimiter
-and heading. With no item to show or count there is no block. A host MUST
-report an item too large to enter even a block of its own.
+**Bound.** The whole block, any delimiter and heading included, is at
+most 2,048 bytes of UTF-8 and at most 12 lines. An entry carries what a
+digest entry carries, and is included whole or not at all. Items are
+taken in order. An item enters only if the block stays within both limits
+with it **and** with the count line that would be needed if every
+following item were omitted, counting those already omitted plus those
+following (no line when that total is zero). Otherwise it is omitted and
+the next item is tried. When any item is omitted, the last line of
+content says how many; a host words that line so that a smaller number
+never makes it longer. When no item enters, the block holds only the
+count line besides its delimiter and heading. With no item to show or
+count there is no block. A host MUST report an item too large to enter a
+block of its own beside the count line for one omitted item.
 
 For example, with no heading, entries of 1,000, 1,030 and 500 bytes in
 that order and a count line of 30 bytes, line endings included: the first
@@ -881,11 +884,13 @@ block shows it. `match` is tested on the whole text; `forbid` is tested on
 the text **outside quotations**, so that citing a forbidden wording is not
 using it.
 
-A **line** ends at LF, CRLF or CR, or at the end of the text. A removed
-line or block of lines runs from the first character of its first line to
-the last character of its last line, the ending of that last line not
-included, so the lines around it are never joined. Quoted spans are removed
-in this order, each replaced by one U+FFFC:
+A **line** ends at LF, CRLF or CR, or at the end of the text. Quoted
+spans are removed in this order. Points 1 and 2 remove whole lines, and
+each run of consecutive removed lines, whichever point removed them, is
+replaced by one U+FFFC: it runs from the first character of its first line
+to the last character of its last line, the ending of that last line not
+included, so the lines around it are never joined. Each span of point 3 is
+replaced by one U+FFFC.
 
 1. fenced blocks: from a line starting, after optional spaces, with three
    or more tildes, or with three or more backticks and no backtick further
@@ -910,11 +915,11 @@ follows depends on `mode`:
 | `enforce` | Also, the host MUST NOT send the text. It returns it to the session with the item, and checks the next attempt again. |
 
 A host never rewrites the text. The way past an `enforce` is the owner's:
-archive or supersede the item, or send the text themself. The host gives
-the session no means of its own to get past it, retiring the item
-included. A host that cannot hold a text back treats `enforce` as `warn`,
-and one that cannot tell the session either treats both as `shadow`; it
-reports that it did.
+archive or supersede the item, or send the text themself. The session has
+no means of its own to retire, change or disable that item (rule 37). A
+host that cannot hold a text back treats `enforce` as `warn`, and one
+that cannot tell the session either treats both as `shadow`; it reports
+that it did.
 
 #### Journal
 
@@ -933,7 +938,7 @@ append the corresponding events.
 
 | `event` | Meaning | Also carries |
 |---|---|---|
-| `served` | the item was included in a moment block handed to a session | `moment` |
+| `served` | the item was included in a moment block handed to a session; each hand-over counts, the same block twice included | `moment` |
 | `fired` | its check fired, in any mode | `moment: outgoing`, `mode` |
 | `reminded` | the owner had to say again what the item already records | `ref` to that message, when there is one |
 | `retired` | the item was superseded or archived; the item's `status` stays authoritative | |
@@ -964,17 +969,22 @@ conflict.
     `evidence.trust: owner` unless its write policy (rule 21) has
     established that the claim is the owner's own. It MUST NOT take that
     value from a proposal on the proposal's word. A proposal MAY carry
-    `recall`; it has no effect until such a commit. A captured change to an
-    item with `recall` whose origin cannot be established as the owner's is
-    refused or dismissed and the stored item stays as it is; a writer MUST
-    NOT remove `recall` to make such a change pass.
+    `recall`; it has no effect until such a commit. A writer MUST refuse
+    or dismiss any proposal, captured or not, that would change or retire
+    an item with `recall` and whose origin it cannot establish as the
+    owner's; the item stays as it is. A writer MUST NOT remove `recall`
+    to make such a change pass. A host MUST give a session no means of
+    its own to retire, change or disable an item that carries an
+    `enforce` check.
 38. A writer MUST NOT commit a `recall` with an invalid pattern, or with
     `check` and no `outgoing` moment.
 39. A reader MUST NOT reject an item because of its `recall`. When the
     field is present and recall is not in effect because of its content,
-    its type or its trust, the reader MUST leave the item out of selection
-    and checking, MUST report the problem to the host, and keeps the item
-    readable, listed, searchable and in the digest.
+    its type, its trust or, in a store that serves several people,
+    because the host cannot establish whom the item comes from, the
+    reader MUST leave the item out of selection and checking, MUST report
+    the problem to the host, and keeps the item readable, listed,
+    searchable and in the digest.
 40. A host that builds moment blocks MUST select, order and bound them as
     section 9 says.
 41. The journal MUST NOT hold conversation text, matched text or item
@@ -1224,17 +1234,18 @@ harness declares `capabilities.memory { inject: "native-dir", capture:
 **Known gaps.** Recall (section 11), the moment block and the journal are
 not implemented yet. The reference commit gate judges the session's role,
 not whether a claim is the owner's own, so it does not satisfy rule 37
-yet. The node and operator anchors, the `scope` of every store operation
-and the node projection (section 10) are specified here and not
-implemented yet: the reference store, the daemon tools and the digest
-select by `global` and the session's own anchors only, and the tools call
-the store without a scope. A harness that declares `inject: none`, or
-declares nothing, still receives the system prompt digest when the
-manifest opts in, which is wider than the resolution order of section 9
-(step 3). A bare store id in `memory.store` has no resolver yet and uses
-the default root with a spawn warning. Sandbox sessions get no native
-projection and no capture. Sessions started by the application runner get
-no digest.
+yet; it also lets a supervisor-level session commit, supersede and
+archive, which would get past an `enforce`. The node and operator
+anchors, the `scope` of every store operation and the node projection
+(section 10) are specified here and not implemented yet: the reference
+store, the daemon tools and the digest select by `global` and the
+session's own anchors only, and the tools call the store without a scope.
+A harness that declares `inject: none`, or declares nothing, still
+receives the system prompt digest when the manifest opts in, which is
+wider than the resolution order of section 9 (step 3). A bare store id in
+`memory.store` has no resolver yet and uses the default root with a spawn
+warning. Sandbox sessions get no native projection and no capture.
+Sessions started by the application runner get no digest.
 
 ## Backwards Compatibility
 
