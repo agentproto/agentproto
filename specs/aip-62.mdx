@@ -781,18 +781,20 @@ reviewed checkout.
 
 **Rounds.** Each round is an ordinary review with its own attestation.
 
-- The first round fixes the base. That round may be a cached verdict.
+- Any round MAY be a cached verdict, if no lane in it is composed. The first
+  round fixes the base and the rules.
 - Every round reads the whole range `baseSha..headSha`. No lane composes onto
   an earlier passing attestation (§Composition), and a cached attestation
   that holds a composed lane is not reused (§Cache rule).
-- The first round also fixes the rules: `manifestSha`, the review id, the
-  binding, and the rubric and pack digests. A later round under different
-  rules MUST stop the loop, whatever its verdict.
+- The rules are: `manifestSha`, the review id, the binding, and the rubric
+  and pack digests. A later round under different rules MUST stop the loop,
+  whatever its verdict.
 - Scripts run by command checks are not fixed. They belong to the reviewed
   range.
 
 **After a round.** A `pass` ends the loop only if `HEAD` is still the
-attested commit and no tracked file has uncommitted changes.
+attested commit, no tracked file has uncommitted changes, and the attestation
+is not marked `dirty`.
 
 Only `block` sends findings to the author. The findings are:
 
@@ -826,7 +828,8 @@ MUST NOT cancel a loop that they did not start:
 **Human request.** Every stop other than `pass` and cancel opens one request
 for a human ([AIP-7](/docs/aip-7) `approver: human`), which no delegate may
 answer. Answering it only acknowledges it: it merges nothing and changes no
-verdict.
+verdict. A host that cannot open the request MUST report that in the loop
+state. The stop is never presented as a `pass`.
 
 **Loop state** need not survive a host restart. A host that loses it MUST
 report the loop as unknown, never as running.
@@ -1208,7 +1211,8 @@ The reference host starts a review loop (§Review loop) with `review_run`'s
 `loop: { maxRounds, workerSessionId }`, which requires `wait: false` and
 refuses a pinned `head` and `compose: true`. `review_status` and
 `review_cancel` accept the loop id. The right to prompt is the right to call
-`agent_prompt` on the author session.
+`agent_prompt` on the author session. It runs one loop per author session and
+per checkout, and requires a local agent session as author.
 
 ## Example
 
@@ -1382,14 +1386,17 @@ cannot launder a `pass` from a different rule set.
 
 **Review loop.** The author of the change takes part in the loop. The first
 round fixes the manifest, rubric, and pack digests, so editing one of them
-during the loop stops it instead of loosening the review. Command-check scripts are not fixed, so a `pass`
-reached after the author changed one reflects the changed script. The cancel
-rule keeps the author from removing the stop, and with it the human request.
-Loop state that is lost on a restart takes a pending stop with it. Findings
-are model text: keeping each on one line, bounded, and marked as review
-output limits what injected text can imitate, but does not make it
-trustworthy. The reference host treats a caller with no session identity as
-the operator, who may cancel any loop. That is not authentication.
+during the loop stops it instead of loosening the review. Command-check
+scripts are not fixed, so a `pass` reached after the author changed one
+reflects the changed script. The cancel rule keeps the author from removing
+the stop, and with it the human request. Loop state that is lost on a
+restart takes a pending stop with it. Findings are model text: keeping each
+on one line, bounded, and marked as review output limits what injected text
+can imitate, but does not make it trustworthy. The reference host treats a
+caller with no session identity as the operator, who may cancel any loop.
+That is not authentication. A preset's name is covered, by `manifestSha` or
+by the pack digest; its definition on the host (harness, model, access
+profile) is not covered by any of these digests.
 
 **Attestation contents.** Findings, summaries, and command-output tails
 in an attestation are derived from the repository and reviewer output and
