@@ -20,6 +20,9 @@ pattern and edit fields rather than draft from scratch.
 12. [Approval request: pinned payload, human channel, consume](#12-approval-request-pinned-payload-human-channel-consume)
 13. [Unified approvals: one tool, seven cases](#13-unified-approvals-one-tool-seven-cases)
 14. [Several subjects and a joint approval](#14-several-subjects-and-a-joint-approval)
+15. [Notify: let it run, show it to me](#15-notify-let-it-run-show-it-to-me)
+16. [A rule that depends on a fact](#16-a-rule-that-depends-on-a-fact)
+17. [The inbox: a waiting session and a notice](#17-the-inbox-a-waiting-session-and-a-notice)
 
 ---
 
@@ -1420,6 +1423,205 @@ minutes, or had its grant ended, the step would not be granted and the
 request would pass to `owner`; the vault keeper's consent would stay
 recorded and count for nothing. A call that later touches a second subject
 the record does not list is not covered by this yes.
+
+---
+
+## 15. Notify: let it run, show it to me
+
+The agent `gardener` may label tickets without asking, and the owner wants
+to see that it did.
+
+```yaml
+defaults:
+  "*": ask
+agents:
+  gardener:
+    rules:
+      "app:tickets/label": notify
+```
+
+Three calls run with no card: one call, then another one twice. The owner
+finds two unread notices, since different calls are never grouped. The
+second is:
+
+```json
+{
+  "id": "ntc_01",
+  "agent": "operator://gardener",
+  "target": "app:tickets/label",
+  "policyRuleIds": ["gardener:app:tickets/label"],
+  "inputHash": "3c9d5e7f1a2b4c6d8e0f123456789abcdef0123456789abcdef0123456789abc",
+  "preview": { "ticket": "T-204", "label": "needs-repro" },
+  "operationIds": ["op_b117", "op_b118"],
+  "missing": 0,
+  "firstAt": "2026-12-25T09:02:00.000Z",
+  "lastAt": "2026-12-25T09:04:00.000Z",
+  "count": 2
+}
+```
+
+Marking it read, having seen `count: 2`, sets `readAt` and nothing else.
+A later identical call then starts a new notice. Had the host been unable
+to write a notice, the call would have asked.
+
+---
+
+## 16. A rule that depends on a fact
+
+`shipper` pushes on its own when every destination is written in full and
+unprotected, asks otherwise, and asks whenever its checkout changes the
+release keys. The plain `ask` on the shell speaks for the commands the glob
+does not match.
+
+```yaml
+agents:
+  shipper:
+    rules:
+      "harness:cli-agent/Bash": ask
+      "harness:cli-agent/Bash(git push*)":
+        - { decision: allow, when: { field: git.push_protected, eq: false } }
+        - { decision: ask, when: { field: git.changed_paths, contains: "release/keys.pub" } }
+        - ask
+```
+
+| Facts | Verdict | Why |
+|---|---|---|
+| push_protected `false`, keys unchanged | `allow` | The `allow` condition holds |
+| push_protected `false`, keys changed | `ask` | Two conditions hold; the stricter wins |
+| push_protected `true`, keys unchanged | `ask` | Both conditions are false; the plain rule speaks |
+| push_protected unknown | `ask` | The `allow` does not apply |
+
+With `not` instead: `{ not: { field: git.push_protected, eq: true } }` is
+`unknown`, not `true`, when the destination cannot be read, so it allows
+nothing. The request records what was read:
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_9d02b4",
+  "kind": "harness-tool:cli-agent/Bash",
+  "title": "git push origin HEAD:main",
+  "target": "harness:cli-agent/Bash",
+  "payloadHash": "0a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_shipper1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-25T10:00:00.000Z",
+  "policyRuleId": "shipper:harness:cli-agent/Bash(git push*)",
+  "facts": {
+    "git.push_protected": true,
+    "git.changed_paths": ["docs/guide.md"]
+  }
+}
+```
+
+### Reference cases for `git.push_protected`
+
+The setup: protected branches `[main]`; one remote, `origin`; local
+branches `main`, `dev` and `topic`; a local tag `v1.0`; `topic` checked out
+with upstream `origin/topic`; no push setting. Each command is the whole
+line, run in the session's directory.
+
+| Command | Value |
+|---|---|
+| `git push` | unknown |
+| `git push origin topic` | unknown |
+| `git push origin topic:refs/heads/topic --no-verify` | `false` |
+| `git push origin HEAD:refs/heads/topic` | `false` |
+| `git push origin HEAD:refs/heads/topic 2>&1` | `false` |
+| `git push origin :refs/heads/dev` | `false` |
+| `git push origin --delete refs/heads/dev` | `false` |
+| `git push origin HEAD:main` | `true` |
+| `git push origin HEAD:heads/main` | `true` |
+| `git push origin +main` | `true` |
+| `git push origin :main` | `true` |
+| `git push origin --delete main` | `true` |
+| `git push origin main topic` | `true` |
+| `git push --all origin` | `true` |
+| `git push --follow-tags origin main` | `true` |
+| `git push origin HEAD` | unknown |
+| `git push origin @` | unknown |
+| `git push origin HEAD:refs/heads/x:refs/heads/main` | unknown |
+| `git push origin :refs/heads/x:refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic2>&1` | unknown |
+| `git push origin ""` | unknown |
+| `git push origin HEAD:topic` | unknown |
+| `git push origin v1.0:topic` | unknown |
+| `git push origin --delete topic` | unknown |
+| `git push --tags origin HEAD:refs/heads/topic` | unknown |
+| `git push origin v1.0` | unknown |
+| `git push origin HEAD:refs/tags/v2` | unknown |
+| `git push origin :` | unknown |
+| `git push --mirror origin` | unknown |
+| `git push --dele origin main` | unknown |
+| `git push https://example.com/repo.git HEAD:refs/heads/topic` | unknown |
+| `git -c push.default=current push origin HEAD:refs/heads/topic` | unknown |
+| `GIT_DIR=other git push origin HEAD:refs/heads/topic` | unknown |
+| `git push origin HEAD:refs/heads/{topic,main}` | unknown |
+| `git push origin HEAD:refs/heads/mai?` | unknown |
+| `git push origin HEAD:refs/heads/topic \` then `main` on the next line | unknown |
+| `git push origin HEAD:refs/heads/topic > out.txt` | unknown |
+| `git push origin HEAD:refs/heads/topic 2>&1 \| tail -5` | unknown |
+| `git push origin HEAD:refs/heads/topic 2>&1 \| git symbolic-ref HEAD refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic & git symbolic-ref HEAD refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic && echo done` | unknown |
+| `git push origin main && echo done` (the first part) | `true` |
+| `sudo git push origin HEAD:refs/heads/topic` | unknown |
+| `git commit -m wip && git push origin HEAD:refs/heads/topic` (the second part) | unknown |
+| `git status` | unknown |
+
+The same setup with one change:
+
+| Change | Command | Value |
+|---|---|---|
+| `remote.origin.push=refs/heads/main:refs/heads/staging` | `git push origin +main` | `true` |
+| `remote.origin.push=main:refs/heads/staging` | `git push origin main` | `true` |
+| `push.default=upstream`, upstream of `main` is `dev` | `git push origin +main` | `true` |
+| same, `remote.origin.push=main`, `main` checked out | `git push` | `true` |
+| same, `remote.origin.push=refs/heads/main`, `main` checked out | `git push` | `true` |
+| `push.default=upstream`, `branch.main.merge=refs/heads/dev`, no `branch.main.remote` | `git push origin main` | `true` |
+| `push.default=upstream`, two `branch.main.merge` values | `git push origin main` | `true` |
+| `HEAD` names `alias`, a symbolic ref to `main` | `git push origin HEAD` | `true` |
+| `push.default=upstream`, upstream of `topic` is `main` | `git push` | `true` |
+| `remote.origin.push=refs/heads/topic:refs/heads/main` | `git push` | `true` |
+| `release2` is protected too | `git push origin HEAD:refs/heads/release2>&1` | unknown |
+| `push.pushOption=merge` | `git push origin HEAD:refs/heads/topic` | unknown |
+| `HEAD` detached | `git push origin HEAD:refs/heads/topic` | `false` |
+| the shell may be in another directory the host does not follow | `git push origin HEAD:refs/heads/topic` | unknown |
+| `push.recurseSubmodules=check`, then `submodule.recurse=true` | `git push origin topic` | unknown |
+| same | `git push origin HEAD:refs/heads/topic` | unknown |
+| same | `git push --no-recurse-submodules origin HEAD:refs/heads/topic` | `false` |
+| same | `git push --no-recurse-submodules --recurse-submodules=on-demand origin HEAD:refs/heads/topic` | unknown |
+
+---
+
+## 17. The inbox: a waiting session and a notice
+
+```json
+[
+  {
+    "source": "session-waiting",
+    "id": "wait_ses_writer1",
+    "openedAt": "2026-12-25T10:05:00.000Z",
+    "sessionId": "ses_writer1",
+    "answer": { "method": "POST", "path": "/sessions/ses_writer1/prompt" }
+  },
+  {
+    "source": "notice",
+    "id": "ntc_01",
+    "openedAt": "2026-12-25T09:02:00.000Z"
+  }
+]
+```
+
+The first is answered by sending the session a message, which approves
+nothing. The second asks nothing. When either leaves, the host emits
+`inbox:changed`, here with no more than:
+
+```json
+{ "source": "notice", "id": "ntc_01" }
+```
 
 ---
 

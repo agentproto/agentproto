@@ -350,6 +350,10 @@
           "items": { "type": "string", "minLength": 1 },
           "description": "While a group step is current: the members that have not yet consented."
         },
+        "facts": {
+          "$ref": "#/$defs/approvalFacts",
+          "description": "The facts the rule conditions read when the call was resolved; null for unknown. NOT covered by payloadHash."
+        },
         "subjects": {
           "type": "array",
           "uniqueItems": true,
@@ -468,24 +472,191 @@
           "additionalProperties": {
             "oneOf": [
               { "$ref": "#/$defs/approvalVerdict" },
-              {
-                "type": "object",
-                "required": ["decision"],
-                "additionalProperties": false,
-                "properties": {
-                  "decision": { "$ref": "#/$defs/approvalVerdict" },
-                  "approver": { "$ref": "#/$defs/approvalResponderList" },
-                  "exception": { "oneOf": [{ "const": "none" }, { "$ref": "#/$defs/approvalResponderList" }] },
-                  "timeoutMs": { "type": "integer", "minimum": 1 }
-                }
-              }
+              { "$ref": "#/$defs/approvalPlainRule" },
+              { "$ref": "#/$defs/approvalRuleList" }
             ]
           },
           "description": "Keys are patterns: a target pattern or 'category:<value>', then optionally '[field]' or '[field=value]', then optionally '(glob)'."
         }
       }
     },
-    "approvalVerdict": { "enum": ["allow", "ask", "deny"] },
+    "approvalVerdict": { "enum": ["allow", "notify", "ask", "deny"], "description": "Strictness: deny > ask > notify > allow." },
+    "approvalPlainRule": {
+      "type": "object",
+      "required": ["decision"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": { "$ref": "#/$defs/approvalVerdict" },
+        "approver": { "$ref": "#/$defs/approvalResponderList" },
+        "exception": { "oneOf": [{ "const": "none" }, { "$ref": "#/$defs/approvalResponderList" }] },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "approvalConditionalRule": {
+      "type": "object",
+      "required": ["decision", "when"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": { "$ref": "#/$defs/approvalVerdict" },
+        "approver": { "$ref": "#/$defs/approvalResponderList" },
+        "exception": { "oneOf": [{ "const": "none" }, { "$ref": "#/$defs/approvalResponderList" }] },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "when": { "$ref": "#/$defs/approvalCondition" }
+      }
+    },
+    "approvalRuleList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/approvalVerdict" },
+          { "$ref": "#/$defs/approvalPlainRule" },
+          { "$ref": "#/$defs/approvalConditionalRule" }
+        ]
+      },
+      "contains": { "anyOf": [{ "$ref": "#/$defs/approvalVerdict" }, { "$ref": "#/$defs/approvalPlainRule" }] },
+      "minContains": 0,
+      "maxContains": 1,
+      "description": "Several rules of one pattern. A rule with 'when' is only valid inside such a list; at most one entry has no 'when'."
+    },
+    "approvalCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["allOf"],
+          "additionalProperties": false,
+          "properties": { "allOf": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/approvalCondition" } } }
+        },
+        {
+          "type": "object",
+          "required": ["anyOf"],
+          "additionalProperties": false,
+          "properties": { "anyOf": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/approvalCondition" } } }
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "additionalProperties": false,
+          "properties": { "not": { "$ref": "#/$defs/approvalCondition" } }
+        },
+        {
+          "type": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": { "enum": ["git.branch", "git.head", "review.head", "session.workspace", "session.task"] },
+            "eq": { "type": "string" },
+            "neq": { "type": "string" },
+            "contains": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": { "const": "review.verdict" },
+            "eq": { "enum": ["pass", "block", "incomplete"] },
+            "neq": { "enum": ["pass", "block", "incomplete"] },
+            "contains": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "minProperties": 2,
+          "maxProperties": 2,
+          "properties": {
+            "field": { "enum": ["git.protected_branch", "git.push_protected"] },
+            "eq": { "type": "boolean" },
+            "neq": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["field", "contains"],
+          "additionalProperties": false,
+          "properties": {
+            "field": { "const": "git.changed_paths" },
+            "contains": { "type": "string" }
+          }
+        }
+      ],
+      "description": "A rule condition over host-computed facts, evaluated as true, false or unknown."
+    },
+    "approvalFacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "git.branch": { "type": ["string", "null"] },
+        "git.protected_branch": { "type": ["boolean", "null"] },
+        "git.push_protected": { "type": ["boolean", "null"] },
+        "git.head": { "type": ["string", "null"] },
+        "git.changed_paths": { "type": ["array", "null"], "items": { "type": "string" } },
+        "review.verdict": { "enum": ["pass", "block", "incomplete", null] },
+        "review.head": { "type": ["string", "null"] },
+        "session.workspace": { "type": ["string", "null"] },
+        "session.task": { "type": ["string", "null"] }
+      }
+    },
+    "approvalNotice": {
+      "type": "object",
+      "title": "notice written by a notify verdict (not a doctype)",
+      "required": ["id", "target", "policyRuleIds", "inputHash", "firstAt", "lastAt", "count", "operationIds", "missing"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "agent": { "type": "string", "pattern": "^operator://.+$", "description": "Absent when the caller is unidentified." },
+        "target": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^\\S+$" },
+        "policyRuleIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "inputHash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the canonical JSON of the call's input, before masking. Only identical calls are grouped." },
+        "preview": { "description": "The input, truncated and masked." },
+        "facts": { "$ref": "#/$defs/approvalFacts" },
+        "operationIds": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Bounded list of the calls the notice stands for." },
+        "missing": { "type": "integer", "minimum": 0, "description": "Calls of count that are not in operationIds." },
+        "firstAt": { "$ref": "#/$defs/isoDateTime" },
+        "lastAt": { "$ref": "#/$defs/isoDateTime" },
+        "count": { "type": "integer", "minimum": 1 },
+        "readAt": { "$ref": "#/$defs/isoDateTime", "description": "Grants nothing." }
+      }
+    },
+    "inboxEntry": {
+      "type": "object",
+      "title": "entry of the person's inbox (a read-only view)",
+      "required": ["source", "id", "openedAt"],
+      "properties": {
+        "source": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "approval, harness-permission, question, session-waiting, notice, or a value a later amendment adds; a reader ignores an unknown one or shows it with no action."
+        },
+        "id": { "type": "string", "minLength": 1 },
+        "openedAt": { "$ref": "#/$defs/isoDateTime" },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "dropped": { "type": "integer", "minimum": 1, "description": "On a notice entry: unread notices dropped and not yet acknowledged." },
+        "answer": {
+          "type": "object",
+          "required": ["method", "path"],
+          "properties": { "method": { "type": "string" }, "path": { "type": "string" } },
+          "description": "The route that answers, when the source has one. Never on a notice."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "source": { "const": "session-waiting" } } },
+          "then": { "required": ["sessionId", "answer"] }
+        },
+        {
+          "if": { "properties": { "source": { "const": "notice" } } },
+          "then": { "not": { "required": ["answer"] } }
+        }
+      ]
+    },
     "approvalResponderGroup": {
       "type": "object",
       "required": ["all"],
