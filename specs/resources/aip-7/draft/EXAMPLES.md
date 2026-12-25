@@ -1448,28 +1448,42 @@ Three calls run with no card. The owner finds one unread notice:
   "agent": "operator://gardener",
   "target": "app:tickets/label",
   "policyRuleIds": ["gardener:app:tickets/label"],
-  "preview": { "ticket": "T-204", "label": "needs-repro" },
+  "calls": [
+    {
+      "operationId": "op_b101",
+      "at": "2026-12-25T09:00:00.000Z",
+      "preview": { "ticket": "T-201", "label": "duplicate" }
+    },
+    {
+      "operationId": "op_b117",
+      "at": "2026-12-25T09:04:00.000Z",
+      "preview": { "ticket": "T-204", "label": "needs-repro" }
+    }
+  ],
+  "missing": 1,
   "firstAt": "2026-12-25T09:00:00.000Z",
   "lastAt": "2026-12-25T09:04:00.000Z",
   "count": 3
 }
 ```
 
-Marking it read sets `readAt` and nothing else. A fourth call then starts a
-new notice. Had the host been unable to write a notice, the call would have
-asked.
+Marking it read, having seen `count: 3`, sets `readAt` and nothing else.
+A fourth call then starts a new notice. Had the host been unable to write a
+notice, the call would have asked.
 
 ---
 
 ## 16. A rule that depends on a fact
 
 `shipper` pushes on its own when no destination is protected, asks
-otherwise, and asks whenever its checkout changes the release keys.
+otherwise, and asks whenever its checkout changes the release keys. The
+plain `ask` on the shell speaks for the commands the glob does not match.
 
 ```yaml
 agents:
   shipper:
     rules:
+      "harness:cli-agent/Bash": ask
       "harness:cli-agent/Bash(git push*)":
         - { decision: allow, when: { field: git.push_protected, eq: false } }
         - { decision: ask, when: { field: git.changed_paths, contains: "release/keys.pub" } }
@@ -1511,8 +1525,9 @@ nothing. The request records what was read:
 ### Reference cases for `git.push_protected`
 
 The setup: protected branches `[main]`; one remote, `origin`; local
-branches `main` and `topic`; a local tag `v1.0`; `topic` checked out with
-upstream `origin/topic`; no push setting. Each command is the whole line.
+branches `main`, `dev` and `topic`; a local tag `v1.0`; `topic` checked out
+with upstream `origin/topic`; no push setting. Each command is the whole
+line, run in the session's directory.
 
 | Command | Value |
 |---|---|
@@ -1520,6 +1535,7 @@ upstream `origin/topic`; no push setting. Each command is the whole line.
 | `git push origin topic` | `false` |
 | `git push origin HEAD` | `false` |
 | `git push origin HEAD:refs/heads/topic` | `false` |
+| `git push origin topic 2>&1` | `false` |
 | `git push origin HEAD:main` | `true` |
 | `git push origin HEAD:heads/main` | `true` |
 | `git push origin +main` | `true` |
@@ -1528,19 +1544,24 @@ upstream `origin/topic`; no push setting. Each command is the whole line.
 | `git push origin main topic` | `true` |
 | `git push --all origin` | `true` |
 | `git push --follow-tags origin main` | `true` |
+| `git push origin HEAD:topic` | unknown |
+| `git push origin v1.0:topic` | unknown |
+| `git push origin --delete topic` | unknown |
 | `git push --tags origin topic` | unknown |
 | `git push origin v1.0` | unknown |
 | `git push origin HEAD:refs/tags/v2` | unknown |
-| `git push origin HEAD:brand-new` | unknown |
 | `git push origin :` | unknown |
 | `git push --mirror origin` | unknown |
 | `git push --dele origin main` | unknown |
 | `git push https://example.com/repo.git topic` | unknown |
 | `git -c push.default=current push` | unknown |
 | `GIT_DIR=other git push` | unknown |
-| `git push origin topic 2>&1` | `false` |
-| `git push origin topic 2>&1 \| tail -5` (the first part) | `false` |
+| `git push origin HEAD:refs/heads/{topic,main}` | unknown |
+| `git push origin HEAD:refs/heads/mai?` | unknown |
+| `git push origin topic \` then `main` on the next line | unknown |
 | `git push origin topic > out.txt` | unknown |
+| `git push origin topic 2>&1 \| tail -5` | unknown |
+| `git push origin HEAD & git symbolic-ref HEAD refs/heads/main` | unknown |
 | `sudo git push origin topic` | unknown |
 | `git commit -m wip && git push` (the second part) | unknown |
 | `git status` | unknown |
@@ -1549,15 +1570,24 @@ The same setup with one change:
 
 | Change | Command | Value |
 |---|---|---|
+| `remote.origin.push=refs/heads/main:refs/heads/staging` | `git push origin +main` | `true` |
+| `remote.origin.push=main:refs/heads/staging` | `git push origin main` | `true` |
+| `push.default=upstream`, upstream of `main` is `dev` | `git push origin +main` | `true` |
+| same, `remote.origin.push=main`, `main` checked out | `git push` | `true` |
+| `push.default=upstream`, `branch.main.merge` set, no `branch.main.remote` | `git push origin main` | `true` |
+| `push.default=upstream`, two `branch.main.merge` values | `git push origin main` | `true` |
+| `refs/heads/alias` is a symbolic ref to `main` | `git push origin alias` | unknown |
+| `HEAD` names that `alias` | `git push origin HEAD` | `true` |
 | `push.default=upstream`, upstream of `topic` is `main` | `git push` | `true` |
-| same | `git push origin topic` | `true` |
-| same | `git push origin HEAD` | `false` |
-| upstream of `topic` is `main`, `push.default` unset | `git push` | unknown |
+| same | `git push origin topic` | unknown |
+| `push.default=matching` | `git push` | unknown |
+| upstream of `topic` is `main`, `push.default` unset | `git push` | `false` |
 | `remote.origin.push=refs/heads/topic:refs/heads/main` | `git push` | `true` |
-| same | `git push origin topic` | `true` |
+| same | `git push origin topic` | unknown |
+| a tag named `topic` | `git push origin topic` | unknown |
 | `HEAD` detached | `git push` | unknown |
-| same | `git push origin HEAD` | unknown |
-| same | `git push origin HEAD:topic` | `false` |
+| same | `git push origin HEAD:refs/heads/topic` | `false` |
+| the shell may be in another directory the host does not follow | `git push` | unknown |
 
 ---
 

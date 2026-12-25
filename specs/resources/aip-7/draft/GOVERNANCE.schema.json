@@ -607,18 +607,32 @@
     "approvalNotice": {
       "type": "object",
       "title": "notice written by a notify verdict (not a doctype)",
-      "required": ["id", "target", "policyRuleIds", "firstAt", "lastAt", "count"],
+      "required": ["id", "target", "policyRuleIds", "firstAt", "lastAt", "count", "calls", "missing"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "agent": { "type": "string", "pattern": "^operator://.+$", "description": "Absent when the caller is unidentified." },
         "target": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^\\S+$" },
         "policyRuleIds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
-        "preview": { "description": "The latest call, truncated and masked." },
+        "calls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["operationId", "at"],
+            "additionalProperties": false,
+            "properties": {
+              "operationId": { "type": "string", "minLength": 1 },
+              "at": { "$ref": "#/$defs/isoDateTime" },
+              "preview": { "description": "Truncated and masked." },
+              "facts": { "$ref": "#/$defs/approvalFacts" }
+            }
+          },
+          "description": "Bounded list of the calls kept."
+        },
+        "missing": { "type": "integer", "minimum": 0, "description": "Calls of count that have no entry in calls." },
         "firstAt": { "$ref": "#/$defs/isoDateTime" },
         "lastAt": { "$ref": "#/$defs/isoDateTime" },
         "count": { "type": "integer", "minimum": 1 },
-        "facts": { "$ref": "#/$defs/approvalFacts" },
         "readAt": { "$ref": "#/$defs/isoDateTime", "description": "Grants nothing." }
       }
     },
@@ -635,6 +649,7 @@
         "id": { "type": "string", "minLength": 1 },
         "openedAt": { "$ref": "#/$defs/isoDateTime" },
         "sessionId": { "type": "string", "minLength": 1 },
+        "dropped": { "type": "integer", "minimum": 1, "description": "On a notice entry: unread notices dropped and not yet acknowledged." },
         "answer": {
           "type": "object",
           "required": ["method", "path"],

@@ -2592,8 +2592,10 @@ voluntary requests and refusals, and §Several subjects in one call:
   wins over `notify` and `notify` over `allow`.
 - **Where `allow` lets a call through**, `notify` does too, and writes a
   notice: a call passes when it resolves to `allow`, to `notify` or to an
-  approved request. A written `notify` records the `approval:allowed` line
-  of a written `allow`.
+  approved request. A written `notify` records an `approval:allowed` line
+  like a written `allow`, with `verdict: "notify"` in its `input`. That
+  line is not the proof a service waits for (§Rules, Writing rules), and a
+  notice is never proof of approval.
 - **Where `allow` is barred, so is `notify`.** It does not answer a
   voluntary or personal request, does not lift the refusal of a content
   (`refused_content`), is not applied for a declared-only category unless
@@ -2623,19 +2625,24 @@ status. The host keeps at least:
 | `agent` | The operator reference of the caller; absent when unidentified |
 | `target` | The target of the call |
 | `policyRuleIds` | The rule or rules retained, `<layer>:<pattern>` |
-| `preview` | The latest call, truncated and masked as §Held tool permissions and workflow steps as approvals requires |
+| `calls` | A bounded list, one entry per call kept: `operationId`, `at`, `preview` (truncated and masked as §Held tool permissions and workflow steps as approvals requires) and `facts` (§Facts) |
+| `missing` | How many of the `count` calls have no entry in `calls` |
 | `firstAt`, `lastAt` | Time of the first and the latest call it stands for |
 | `count` | How many calls it stands for |
-| `facts` | The facts the condition read at the latest call (§Facts) |
 | `readAt` | When a person marked it read |
 
 - Calls with the same `agent`, `target` and `policyRuleIds` are grouped
   in one unread notice, which raises `count`. A notice marked read is not
-  reused.
-- Retention is bounded and the bound is the host's. Dropping an old
-  notice drops no audit event.
+  reused. Which calls are kept when the list is full is the host's choice;
+  `missing` always says how many are not.
+- Marking read names the `count` the person saw. Calls beyond it stay
+  unread, in a new notice.
+- Retention is bounded and the bound is the host's. A host that drops an
+  unread notice counts it and shows that count in the inbox until a person
+  acknowledges it. Dropping a notice drops no audit event.
 - Marking a notice read grants nothing and changes no rule. No
-  model-callable path writes, changes, removes or marks a notice.
+  model-callable path writes, changes, removes or marks a notice, or
+  acknowledges a dropped count.
 - A notice pushes no message by default. Only an operator setting may
   announce notices.
 
@@ -2651,12 +2658,11 @@ exactly one of:
 { field: <fact>, <op>: <value> }
 ```
 
-`allOf` and `anyOf` are not empty. `<op>` is one of `eq`, `neq`,
-`contains`, `gt`, `gte`, `lt`, `lte`. A string fact takes `eq`, `neq` and
-`contains` (substring); a boolean fact takes `eq` and `neq`; a list fact
-takes `contains` (one exact element). The value has the type of the fact,
-or of its elements. No fact of this vocabulary is a number. Any other
-combination, any other key and any other fact are malformed.
+`allOf` and `anyOf` are not empty. `<op>` is one of `eq`, `neq` and
+`contains`. A string fact takes all three (`contains` is a substring); a
+boolean fact takes `eq` and `neq`; a list fact takes `contains` (one exact
+element). The value has the type of the fact, or of its elements. Any
+other combination, any other key and any other fact are malformed.
 
 **A rule with a condition is written in a list.** The value of a pattern
 MAY be a list of rules. Each entry is a verdict or
@@ -2706,108 +2712,93 @@ empty, `false` or partial.
 
 #### The destination of a push
 
-`git.protected_branch` describes the local branch, not where a push goes.
-A rule that lets a push through (`allow` or `notify`) MUST NOT rely on it,
-and a host SHOULD report such a rule when it can recognize it.
+`git.branch` and `git.protected_branch` describe the local branch, not
+where a push goes. A rule that lets a push through (`allow` or `notify`)
+MUST NOT rely on either, and a host SHOULD report such a rule when it can
+recognize it.
 
-`git.push_protected` describes the destinations. The host reads them from
-the command it is about to let run and from the git configuration that
-command will obtain (system, global, repository, worktree and included
-files, under its environment). A call with no command text the host can
-read, such as an app tool, leaves the fact unknown. The fact is `true`
-when one **certain** destination is a protected branch, `false` only when
-every destination is known to be a branch and none is protected, and
-unknown otherwise, also when the command does not push. The protected
-names are those of `git.protected_branch`, whatever the remote.
+`git.push_protected` describes the destinations. The host reads the
+command it is about to let run and the git configuration that command will
+obtain (system, global, repository, worktree and included files, and the
+environment, `GIT_CONFIG_*` variables included), in the directory the
+command will run in, as changed by `-C`. A command text, a configuration
+or a directory it cannot read or prove leaves the fact unknown, as does a
+command that does not push. The protected names are those of
+`git.protected_branch`, whatever the remote.
 
-**Closed list.** Only what this subsection lists is understood. A
-command, option or remote that is not listed makes the fact unknown, even
-when the command names a protected branch. A refspec that is not listed
-is one unknown destination.
+**What is understood.** Anything else makes the fact unknown, even in a
+command that names a protected branch.
 
 - **Command.** `git [-C <path>] push [<option>...] [<remote>
-  [<refspec>...]]`, in literal words. `-C` only with a path the host can
-  follow. The command MAY end with exactly `2>&1`, which changes no
-  destination and whose `&` separates no parts. Unknown: an alias, script,
-  shell function, variable, substitution or quoting the host cannot
-  resolve; an assignment or a wrapper before `git` (`sudo`, `env`,
-  `xargs`); any other redirection, to a file or another descriptor; `-c`,
-  `--config-env`, `--git-dir`, `--work-tree` or any other option before
-  `push`; a part after the first of a compound command.
-- **Compound commands** are read part by part: in
-  `git push origin topic 2>&1 | tail -5` the first part is read as usual,
-  and the `git.*` facts of the next are unknown.
-- **Options**, spelled in full and one per word (an abbreviation or a
-  bundle is unknown): `-f`, `--force`, `--force-with-lease[=...]`,
-  `--force-if-includes`, `--no-force-if-includes`, `-u`,
-  `--set-upstream`, `-n`, `--dry-run`, `-q`, `--quiet`, `-v`,
-  `--verbose`, `--porcelain`, `--progress`, `--atomic`, `--no-atomic`,
-  `--verify`, `--no-verify`, `-d`, `--delete`, `--all`, `--branches`,
-  `--no-follow-tags`, `--no-recurse-submodules`,
-  `--recurse-submodules=check`, `--recurse-submodules=no`, and the options
-  named under **Never `false`** below. `--receive-pack`, `--exec` and
-  `--repo` are therefore unknown.
-- **Remote.** A name defined in the configuration with a URL, without
-  `remote.<name>.receivepack`. A URL, a path, `.` or a remote defined by a
-  file of the git directory is unknown. When the command names none, it is
-  the one git chooses: `branch.<name>.pushRemote`, else
+  [<refspec>...]]`, where every word, bare or quoted, has only ASCII
+  letters, digits and `_ . / : + - = @`. It MAY end with exactly `2>&1`,
+  which changes no destination and whose `&` separates no parts. Braces,
+  `*`, `?`, `[`, `~`, `$`, a line continuation, an assignment or a wrapper
+  before `git` (`sudo`, `env`), another redirection and any option before
+  `push` other than `-C` are therefore unknown.
+- **Options**, spelled in full and one per word: `-f`, `--force`,
+  `--force-with-lease[=...]`, `--force-if-includes`,
+  `--no-force-if-includes`, `-u`, `--set-upstream`, `-n`, `--dry-run`,
+  `-q`, `--quiet`, `-v`, `--verbose`, `--porcelain`, `--progress`,
+  `--atomic`, `--no-atomic`, `--verify`, `--no-verify`, `-d`, `--delete`,
+  `--all`, `--branches`, `--no-follow-tags`, `--no-recurse-submodules`,
+  `--recurse-submodules=check`, `--recurse-submodules=no`, and those of
+  **Never `false`**.
+- **Remote.** A name the configuration defines with a URL, without
+  `remote.<name>.receivepack`; not a URL or a path. When the command names
+  none, the one git chooses: `branch.<name>.pushRemote`, else
   `remote.pushDefault`, else `branch.<name>.remote`, else the only remote,
   else `origin`.
 
-**Destinations** of each refspec on the command line or, when there is
-none, of each `remote.<name>.push`. A leading `+` changes no
-destination.
+**`true`** when a protected name is one of:
 
-| Refspec | Destination |
-|---|---|
-| `[+]<src>:<dst>`, `:<dst>`, or a name under `-d` / `--delete` | `<dst>`, or the name |
-| `HEAD` or `@` alone | The current branch, same name |
-| A local branch alone | What `remote.<name>.push` maps it to; else, with `push.default=upstream`, its `branch.<name>.merge`; else the same name |
-| `--all`, `--branches` | Every local branch, same name; `remote.<name>.push` is not read |
-| Anything else | Unknown |
+- a destination or a lone name written in the command or, without
+  refspec, in `remote.<name>.push` (`<n>`, `heads/<n>` or
+  `refs/heads/<n>`);
+- the current branch (the one `HEAD` resolves to, through every symbolic
+  ref), when `HEAD`, `@` or no refspec stands for it;
+- a local branch, under `--all` or `--branches`;
+- `branch.<name>.merge`, without refspec, when `push.default` is
+  `upstream` or `tracking`.
 
-A written destination `refs/heads/<n>` or `heads/<n>` is the branch `<n>`.
-Any other `refs/...` is unknown. A short name is matched by git against
-the refs of the remote first, tags included: a protected name makes the
-fact `true`; another name is a known branch only when a local branch or a
-remote-tracking branch of that remote has it and no local tag does.
+**`false`** only when nothing of **Never `false`** applies and every
+destination is proven an unprotected branch, in one of two ways. The host
+does not otherwise reproduce how git maps a name.
 
-**Without any refspec**, `push.default` decides (`simple` when unset):
+- It is written in full: `[+]<src>:refs/heads/<n>`, `:refs/heads/<n>`, or
+  `refs/heads/<n>` under `-d` or `--delete`.
+- It is a lone `<n>`, or `HEAD`, `@` or no refspec with `<n>` the current
+  branch, without `-d` or `--delete`, and all of: `<n>` is the exact name
+  of a local branch that is not a symbolic ref and that no local tag also
+  has; the remote has no `remote.<name>.push` entry; `push.default` is not
+  `upstream` or `tracking`, nor, without refspec, `matching` or `nothing`.
 
-- `current`: the current branch, same name;
-- `upstream` or `tracking`: `branch.<name>.merge`, when the push remote is
-  `branch.<name>.remote` and there is one such branch;
-- `simple`: the current branch, same name, when its
-  `branch.<name>.merge` has that name or the push remote is not the one
-  git fetches the branch from; otherwise unknown;
-- `matching` or `nothing`: unknown.
+Everything else is unknown.
 
-A detached `HEAD` is unknown wherever the current branch is needed.
-
-**Never `false`.** These leave destinations the host cannot list, so the
-fact is `true` or unknown: a pattern with `*`, a negative refspec, `:` or
-`+:`, `tag <name>`, `--mirror`, `remote.<name>.mirror`, `--prune`,
+**Never `false`:** `--mirror`, `remote.<name>.mirror`, `--prune`,
 `--tags`, `--follow-tags`, `push.followTags` without `--no-follow-tags` (a
-tag can trigger a publication), and a push that would also push
-submodules (`--recurse-submodules` or `push.recurseSubmodules` set to
+tag can trigger a publication), `tag <name>`, and a push that would also
+push submodules (`--recurse-submodules` or `push.recurseSubmodules` set to
 `on-demand` or `only`, or `submodule.recurse` with the latter unset).
-None of them names a certain destination by itself.
 
 **Writing rules on this fact.** A command that does not push is unknown,
-not `false`, even when read with certainty: otherwise an `allow` on
-`eq: false` written for the whole shell would let any command that is not
-a push through. So a rule that reads this fact is written on a pattern
-limited to push commands: an `ask` or `deny` on a wider one asks at every
-command. A glob such as `(git push*)` does not match every way of writing
-a push (`git -C <path> push`, `sudo git push`), and a push after `cd` is a
-part it matches with unknown facts. What speaks for the forms it does not
-match MUST NOT be a broad `allow` or `notify` on the shell.
+not `false`: otherwise an `allow` on `eq: false` written for the whole
+shell would let any command that is not a push through. So a rule that
+reads this fact is written on a pattern limited to push commands: on a
+wider one, an `ask` or `deny` asks, or under `exception: none` refuses, at
+every command. A glob such as `(git push*)` misses many writings of a push
+(`git -C <path> push`, two spaces, `/usr/bin/git push`,
+`git --no-pager push`, `bash -c "..."`, `git send-pack`), and a push after
+`cd` is a part it matches with unknown facts. What speaks for the forms it
+does not match MUST NOT be a broad `allow` or `notify` on the shell.
 
-**What this fact does not see.** A `pre-push` hook, another `git` found
-on the `PATH`, configuration or refs that change between the reading and
-the run, a tag that exists only on the remote under the name of a branch
-the host sees, and which repository a remote points at. Protection on the
-server stays necessary.
+**What this fact does not see.** A `pre-push` hook, another `git` found on
+the `PATH`, programs named by configuration or environment (such as
+`core.sshCommand` or a credential helper), configuration or refs that
+change between the reading and the run, and the remote side: a branch there
+that is a symbolic ref to a protected one, a file system that ignores case,
+a tag bearing a branch's name, or which repository the remote points at.
+Protection on the server stays necessary.
 
 #### Three values
 
@@ -2831,9 +2822,11 @@ This changes steps 2 and 3 of §Rules:
    precision and ties of step 3 are unchanged.
 3. An `allow` or `notify` rule whose condition is `unknown` does not
    apply.
-4. An `ask` or `deny` rule whose condition is `unknown` asks. First
-   resolve without any rule of unknown condition. Then, if such a rule
-   would have decided at step 3 had its condition been `true`, the answer
+4. A `deny` rule whose exception is `none` (its own, or its layer's) and
+   whose condition is `unknown` stays `deny`: below it counts as `deny`,
+   not `ask`. Any other `ask` or `deny` rule whose condition is `unknown`
+   asks. First resolve without any rule of unknown condition. Then, if
+   such a rule would have decided at step 3 had its condition been `true`, the answer
    is the stricter of that result and `ask`. So a plain `deny` stays a
    `deny`, and an unknown fact never makes the outcome looser than it is
    without the rule. The question an unknown `deny` raises goes to the
@@ -2842,13 +2835,16 @@ This changes steps 2 and 3 of §Rules:
    responders, the responders are `[owner]`.
 5. For an unidentified agent (step 2), a `false` rule does not count, an
    unknown `allow` or `notify` rule does not count, and an unknown `ask`
-   or `deny` rule counts as `ask`.
+   or `deny` rule counts as `ask`, or as `deny` in the case of rule 4.
 
 Steps 1, 4 and 5 of §Rules are unchanged.
 
 **Compound commands.** A command can change the state the facts describe
 before its next part runs. For every part after the first, the `git.*`
-and `review.*` facts are unknown.
+and `review.*` facts are unknown. In a command with a `|` or `&` separator
+they are unknown for the first part too, because the other parts run at
+the same time. No list of harmless filters is given: a host would have to
+prove what each name runs.
 
 #### A rule that cannot be read
 
@@ -2867,15 +2863,21 @@ unreadable.
 Facts are read when the call is resolved, once per call: the same values
 serve every subject, part and layer of the launcher chain, and they are
 those of the calling session. A host reads only the facts a candidate
-rule names. The values read, unknown shown as `null`, are recorded with
-the answer: in `facts` on the request, on the notice and in the `input`
-of the `approval:allowed` line. A host's explanation of a verdict MUST
-show them. `facts` is not covered by `payloadHash`.
+rule names, as late as it can. The values read, unknown shown as `null`,
+are recorded with the answer: in `facts` on the request, on the notice and
+in the `input` of the `approval:allowed` line. A host's explanation of a verdict MUST
+show them. `facts` is not covered by `payloadHash`. Wherever it is stored or
+shown, the audit line included, it is masked and bounded as `preview` is:
+a cut string ends in `...`, and a cut list ends with the element `...`.
 
-An approval already given stays bound to its `payloadHash`: a change of
-facts neither widens it nor voids it. A call that resolves to `deny` when
-it runs is treated as under any `deny`
-(§Exceptions, voluntary requests and refusals).
+An approval is bound to its `payloadHash` and to the facts recorded on its
+request. Just before the call runs, the host reads them again, comparing
+the values before masking. When one differs, unknown included, the
+approval is not used (a held permission is `not_applied`) and the call is
+resolved again on the new values: where it asks, a new request is opened,
+an exception to §One action, one request. A change of facts never widens
+an approval. A call that resolves to `deny` when it runs is treated as
+under any `deny` (§Exceptions, voluntary requests and refusals).
 
 ### The person's inbox and its sources
 
@@ -2892,7 +2894,7 @@ session ([AIP-46](/docs/aip-46)). An entry carries at least `source`,
 | `harness-permission` | A permission a harness holds | It is answered or dropped | The held permission's route |
 | `question` | A structured question a session holds | It is answered or dropped | The question's route |
 | `session-waiting` | A session waiting for a free-text reply, as the host observes it | It receives a reply or ends | `answer`, the route that sends the session a message |
-| `notice` | An unread notice | It is marked read or dropped | None: it asks nothing. Marking it read is the only act |
+| `notice` | An unread notice, or the count of unread notices dropped (`dropped`) | It is marked read, dropped or acknowledged | None: it asks nothing. Marking it read is the only act |
 
 A reply to `session-waiting` is a message, not a decision: it approves
 nothing. A host lists one subject once: a held permission or question
@@ -2920,14 +2922,19 @@ no action.
   recorded `facts` next to the preview.
 - An `allow` or `notify` with an unknown condition does not apply, so the
   rules behind it decide. A rule meant to keep the person informed is
-  written without a condition, or with a plain `notify` behind it.
+  written without a condition, or with a plain `notify` behind it. A
+  condition that is `false` falls through in the same way: a host SHOULD
+  report a list with a conditional `allow` or `notify` and no entry without
+  `when`.
 
 ### Backward compatibility of this amendment
 
 `notify`, `when`, the list form, `facts`, the notice and the inbox
 sources are new. A host implementing this amendment MUST treat a verdict,
 a rule field or a fact it does not know as §A rule that cannot be read
-says, never as `allow`.
+says, never as `allow`. `facts` is a new property of a request and the
+1.6.0 request schema admits none, so a strict 1.6.0 validator rejects a
+record that carries it.
 
 For a host that does not implement it, this is a recommendation, since it
 cannot be bound here: read `notify` as `ask`. The 1.6.0 text names no
@@ -3123,4 +3130,4 @@ Threats:
 | 1.4.1 | 2026-12-23 | Requestable targets (amendment): when the requester names the `target`, the host accepts only targets it declares as requestable, validates the pinned payload against the schema declared for that target, and derives the title and preview from the payload; the target then binds the decision, including delegation, to that payload. Additive. Reference implementation to follow in agentproto/ts. |
 | 1.5.0 | 2026-12-23 | Unified approvals amendment (draft): `category` (twelve values, `other` by default, never chosen by a model, a declared-only category never loosens a rule) and `source` `{ type, id, verified }`; four separate facts (subject, control, reason, state, with `unknown`) and list filters; `operationId` made by the host, one action one request, a voluntary request finds only its own record; rules `agent x tool(pattern) -> allow \| ask \| deny` that read the explicit denials of AIP-38 and the deny lists of AIP-42 (a grant or an allow list bounds what may be called and never waives an approval), with layers, `extends`, a defined pattern precision and one resolution algorithm (written rule, declared default, `"*"`), an unidentified agent given the strictest written answer and not delegable, a sub-agent bounded by its launcher; ordered `approver` responders on one record (doubt and silence move on, a no does not); exceptions for one use (`exception: none` closes), voluntary requests, refusal of the same content after a no on a controlled call and its reopening; `personal` approval only the owner answers; `decided`, `delivered`, `resumed` with at most one resumption and a proven origin conversation; two limits no setting changes. `auto` reads `allow`, `approve` reads `ask`, `agent` reads a named responder, `bypass` is removed for `allow`. The end date of a delegated power is unchanged. Additive. Not yet implemented. |
 | 1.6.0 | 2026-12-23 | Open subjects and joint approvals amendment (draft): the grammar of targets is open (a later amendment adds a space by prefix, form, default category and `source.type`; a reader that does not know a space or a `source.type` lists the request as `other`, unverified, never hides it, a host refuses to open one it does not implement, and a rule written for it is kept, reported and never loosens); `subjects`, other targets of one call computed by the host, resolved one by one with the strictest answer retained (equal strictness with different responders goes to the owner, every retained rule listed in `policyRuleIds`), a yes bound to the recorded subjects, the parts of a compound command a case of it; a responder entry may be a group `{ all: [...] }`, granted when every member approved the same `payloadHash`, each consent signed and recorded in `consents`, one no deciding, doubt, silence or the end of a power passing to the next responder, one identity counted once and the requester never, the `m-of-m` case of `quorum`. Additive. Not yet implemented. |
-| 1.7.0 | 2026-12-25 | Notify, rule conditions and inbox amendment (draft): verdict `notify` (`deny` > `ask` > `notify` > `allow`): the call passes, a grouped, bounded notice is written, nothing is signed or consumed, and it is `ask` when the notice cannot be written; `when` on a rule, written in a list, over facts the host computes (`git.*`, `review.*`, `session.*`), among them `git.push_protected`, the destination of a push read from the command through a closed list (`git.protected_branch` MUST NOT let a push through), with three-valued logic: an unknown `allow` or `notify` does not apply, an unknown `ask` or `deny` asks and never loosens; a rule that cannot be read never loosens; the person's inbox as a read-only view with sources `session-waiting` and `notice` beside approvals, held permissions and questions, and the event `inbox:changed`. Additive. Not yet implemented. |
+| 1.7.0 | 2026-12-25 | Notify, rule conditions and inbox amendment (draft): verdict `notify` (`deny` > `ask` > `notify` > `allow`): the call passes, a grouped, bounded notice is written, nothing is signed or consumed, and it is `ask` when the notice cannot be written; `when` on a rule, written in a list, over facts the host computes (`git.*`, `review.*`, `session.*`), among them `git.push_protected`, the destination of a push read from the command through a closed list (`git.branch` and `git.protected_branch` MUST NOT let a push through), with three-valued logic: an unknown `allow` or `notify` does not apply, an unknown `ask` or `deny` asks and never loosens (a `deny` with `exception: none` stays `deny`); facts read again before an approved call runs; a rule that cannot be read never loosens; the person's inbox as a read-only view with sources `session-waiting` and `notice` beside approvals, held permissions and questions, and the event `inbox:changed`. Additive. Not yet implemented. |
