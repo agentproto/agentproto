@@ -11,8 +11,8 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/governance/core
 discussions-to: https://github.com/agentproto/agentproto/discussions/7
 layer: coordination
 package: "@agentproto/governance"
-version: 1.6.0
-updated: 2026-12-23
+version: 1.7.0
+updated: 2026-12-25
 ---
 
 | Field | Value |
@@ -20,12 +20,12 @@ updated: 2026-12-23
 | AIP | 7 |
 | Title | GOVERNANCE (governance/v1): audit, approval & policy primitives |
 | Status | Stable |
-| Version | 1.6.0 |
+| Version | 1.7.0 |
 | Type | Core |
 | Domain | governance.sh |
 | Requires | [AIP-46](/docs/aip-46) (operator label, used by the follow-up amendment's agent identity), [AIP-54](/docs/aip-54), [AIP-23](/docs/aip-23) (identity references: the `operator://` principal of a delegation), [AIP-38](/docs/aip-38) (grants: how a delegation is held and evaluated), [AIP-65](/docs/aip-65) (DECISION: the ladder an approval decision is, and the principal rungs it may name) |
 | Doctypes | `signature` (approval event), `audit-event` (append-only log line), `policy` (declarative rule), `approval-request` (pending human decision), `governance.workspace/v1` (manifest + view) |
-| Composes with | [AIP-3](/docs/aip-3) (skills), [AIP-6](/docs/aip-6) (companies), [AIP-9](/docs/aip-9) (operators), [AIP-10](/docs/aip-10) (knowledge), [AIP-13](/docs/aip-13) (work), [AIP-82](/docs/aip-82) (mandates: how a delegation is issued and revoked) |
+| Composes with | [AIP-3](/docs/aip-3) (skills), [AIP-6](/docs/aip-6) (companies), [AIP-9](/docs/aip-9) (operators), [AIP-10](/docs/aip-10) (knowledge), [AIP-13](/docs/aip-13) (work), [AIP-62](/docs/aip-62) (review attestations, read by rule conditions), [AIP-82](/docs/aip-82) (mandates: how a delegation is issued and revoked) |
 | Reference Impl | [`packages/governance/core`](https://github.com/agentproto/ts/tree/main/packages/governance/core) |
 
 ## Abstract
@@ -2567,6 +2567,268 @@ group are new and optional. Without them a record or setting reads as
 under 1.5.0, and an older reader ignores them. Not yet implemented.
 
 
+## The 2026-12-25 notify, rule conditions and inbox amendment (draft)
+
+This amendment (version 1.7.0) adds a fourth verdict, `notify`, a
+condition `when` on a rule, over facts the host computes, and a
+definition of the person's inbox with two more sources. It is additive:
+rules without `notify` or `when` resolve exactly as under 1.6.0.
+
+*Normative identifiers (field names, literals, codes) are English and
+final. The examples use invented names.*
+
+### The `notify` verdict
+
+`notify` lets the call proceed and writes a **notice** for the person.
+The verdicts, strictest first, are `deny`, `ask`, `notify`, `allow`. A
+verdict is `notify` only when a written rule, a `"*"` or a named policy
+says so; a tool's declared default never gives it.
+
+It changes these sentences of §Rules, §Responders, §Exceptions,
+voluntary requests and refusals, and §Several subjects in one call:
+
+- **Ties and strictness.** Wherever the strictest of several verdicts is
+  taken (steps 2 and 3, compound commands, sub-agents, subjects), `ask`
+  wins over `notify` and `notify` over `allow`.
+- **Where `allow` lets a call through**, `notify` does too, and writes a
+  notice: a call passes when it resolves to `allow`, to `notify` or to an
+  approved request. A written `notify` records the `approval:allowed` line
+  of a written `allow`.
+- **Where `allow` is barred, so is `notify`.** It does not answer a
+  voluntary or personal request, does not lift the refusal of a content
+  (`refused_content`), is not applied for a declared-only category unless
+  the result is stricter than without it, and is ignored and reported when
+  a session or an unproven author wrote it: a session never writes itself
+  a `notify`.
+- **Sub-agents and subjects.** The stricter answer wins: a launcher's
+  `ask` bounds a sub-agent's `notify`, and a launcher's `notify` adds the
+  notice to a sub-agent's `allow`. A retained `notify` names no responder,
+  so the equal-strictness rule on responders does not apply to it.
+- **A notice is never an approval.** `notify` opens no request, so
+  `approver` and `exception` have no effect on it, there is nothing to
+  `consume`, and nothing is signed. A check that requires an approval of
+  its own (an app or a service that opens its own request, a `consume`
+  before it runs) still waits for one.
+- **No notice, no passage.** The host writes the notice before the call
+  proceeds. When it cannot, or when it cannot see the call to write it (a
+  harness that decides alone), the verdict is `ask`. It MUST NOT let the
+  call through as `allow`.
+
+**Notice record.** A notice is not a doctype of the chain and has no
+status. The host keeps at least:
+
+| Field | Meaning |
+|---|---|
+| `id` | Opaque identifier |
+| `agent` | The operator reference of the caller; absent when unidentified |
+| `target` | The target of the call |
+| `policyRuleIds` | The rule or rules retained, `<layer>:<pattern>` |
+| `preview` | The latest call, truncated and masked as §Held tool permissions and workflow steps as approvals requires |
+| `firstAt`, `lastAt` | Time of the first and the latest call it stands for |
+| `count` | How many calls it stands for |
+| `facts` | The facts the condition read at the latest call (§Facts) |
+| `readAt` | When a person marked it read |
+
+- Calls with the same `agent`, `target` and `policyRuleIds` are grouped
+  in one unread notice, which raises `count`. A notice marked read is not
+  reused.
+- Retention is bounded and the bound is the host's. Dropping an old
+  notice drops no audit event.
+- Marking a notice read grants nothing and changes no rule. No
+  model-callable path writes, changes, removes or marks a notice.
+- A notice pushes no message by default. Only an operator setting may
+  announce notices.
+
+### Conditions on a rule: `when`
+
+A rule MAY carry `when`, a condition over facts. It applies only while
+the condition holds. [AIP-65](/docs/aip-65) leaves the `when` vocabulary
+to the host; for approval rules this amendment fixes one. A condition is
+exactly one of:
+
+```
+{ allOf: [condition, ...] }    { anyOf: [condition, ...] }    { not: condition }
+{ field: <fact>, <op>: <value> }
+```
+
+`allOf` and `anyOf` are not empty. `<op>` is one of `eq`, `neq`,
+`contains`, `gt`, `gte`, `lt`, `lte`. A string fact takes `eq`, `neq` and
+`contains` (substring); a boolean fact takes `eq` and `neq`; a list fact
+takes `contains` (one exact element). The value has the type of the fact,
+or of its elements. No fact of this vocabulary is a number. Any other
+combination, any other key and any other fact are malformed.
+
+**A rule with a condition is written in a list.** The value of a pattern
+MAY be a list of rules. Each entry is a verdict or
+`{ decision, approver?, exception?, timeoutMs?, when? }`; at most one
+entry has no `when`. A rule that has a `when` MUST be in a list, even
+alone: an object with `when` outside a list is rejected.
+
+```yaml
+"app:repo/push":
+  - { decision: allow, when: { field: git.protected_branch, eq: false } }
+  - ask
+```
+
+#### Facts
+
+The host computes the facts from what it holds about the calling
+session. It never reads one from the call's input, from a caller's field
+or from anything the agent declares.
+
+| Fact | Type | Meaning |
+|---|---|---|
+| `git.branch` | string | Short name of the branch `HEAD` is on, in the working tree of the session's working directory as the host fixed it |
+| `git.protected_branch` | boolean | Whether `git.branch` is one of the protected branches, a list of exact names the operator writes and the host documents |
+| `git.head` | string | Full object id of the commit at `HEAD` |
+| `git.changed_paths` | list of string | Repository-relative paths, `/` separated, that differ between the review base and the working tree: committed since the merge base, staged, unstaged and untracked but not ignored. A rename lists both paths |
+| `review.verdict` | `pass`, `block` or `incomplete` | Verdict of the latest [AIP-62](/docs/aip-62) attestation the host holds for `git.head` over the review base; unknown while the working tree is not clean |
+| `review.head` | string | Head commit of the latest [AIP-62](/docs/aip-62) attestation the host holds for the current branch; it MAY be behind `git.head` |
+| `session.workspace` | string | Identifier of the workspace the host attached the session to |
+| `session.task` | string | Identifier of the task the host bound the session to at launch, or by a path no model can call. A task a session claimed itself does not count |
+
+- The **review base** is the base the host reviews a change of this
+  repository against ([AIP-62](/docs/aip-62) `target`), chosen by the
+  host, never by the session.
+- A value of `eq` or `neq` on `review.verdict` is one of its three
+  verdicts.
+- Reading a fact MUST NOT run a program the repository configures and
+  MUST NOT need the network.
+
+**A fact that cannot be computed is unknown**: not a repository, a
+detached `HEAD` for the branch facts, no base, a list too long to read
+in full, no attestation, no task, an error or a timeout. It is never
+empty, `false` or partial.
+
+#### Three values
+
+A condition is `true`, `false` or `unknown`. A leaf on an unknown fact is
+`unknown`. `not unknown` is `unknown`. `allOf` is `false` when any member
+is `false`, else `unknown` when any is `unknown`, else `true`. `anyOf` is
+`true` when any member is `true`, else `unknown` when any is `unknown`,
+else `false`. A host MUST NOT read a leaf on an unknown fact as `false`
+and then negate it: `not` over a fact nobody could read would open the
+rule.
+
+#### Resolution with conditions
+
+This changes steps 2 and 3 of §Rules:
+
+1. A rule whose condition is `false` is as if not written, whatever its
+   verdict.
+2. Under one pattern, rules with a `true` condition pass before the rule
+   without one, and among them the strictest wins. When none is `true`,
+   the rule without a condition speaks, if any. Between patterns, the
+   precision and ties of step 3 are unchanged.
+3. An `allow` or `notify` rule whose condition is `unknown` does not
+   apply.
+4. An `ask` or `deny` rule whose condition is `unknown` asks. First
+   resolve without any rule of unknown condition. Then, if such a rule
+   would have decided at step 3 had its condition been `true`, the answer
+   is the stricter of that result and `ask`. So a plain `deny` stays a
+   `deny`, and an unknown fact never makes the outcome looser than it is
+   without the rule. The question an unknown `deny` raises goes to the
+   owner alone and is not delegable; an unknown `ask` keeps its own
+   responders. When the other result is also `ask`, with different
+   responders, the responders are `[owner]`.
+5. For an unidentified agent (step 2), a `false` rule does not count, an
+   unknown `allow` or `notify` rule does not count, and an unknown `ask`
+   or `deny` rule counts as `ask`.
+
+Steps 1, 4 and 5 of §Rules are unchanged.
+
+**Compound commands.** A command can change the state the facts describe
+before its next part runs. For every part after the first, the `git.*`
+and `review.*` facts are unknown.
+
+#### A rule that cannot be read
+
+A rule with an unknown fact, a malformed `when`, a `when` outside a list
+or a verdict or field the host does not know, and a list with two rules
+without a condition, are **rejected**: the host MUST report them and MUST
+refuse to save them. Until corrected, a call the pattern matches resolves
+to no looser than `ask` with the owner as responder, and no looser than
+without the rule; it stays `deny` where a rejected entry says `deny`.
+This applies to one rule the sentence of §Rules on a setting that cannot
+be read. A pattern that cannot be parsed still makes the setting
+unreadable.
+
+#### Time of evaluation
+
+Facts are read when the call is resolved, once per call: the same values
+serve every subject, part and layer of the launcher chain, and they are
+those of the calling session. A host reads only the facts a candidate
+rule names. The values read, unknown shown as `null`, are recorded with
+the answer: in `facts` on the request, on the notice and in the `input`
+of the `approval:allowed` line. A host's explanation of a verdict MUST
+show them. `facts` is not covered by `payloadHash`.
+
+An approval already given stays bound to its `payloadHash`: a change of
+facts neither widens it nor voids it. A call that resolves to `deny` when
+it runs is treated as under any `deny`
+(§Exceptions, voluntary requests and refusals).
+
+### The person's inbox and its sources
+
+The **inbox** of a host is a read-only view of what waits for a person, or
+was done for them to see. It has no state of its own: each entry is read
+from a record, a session or a notice, and is answered, when it can be, by
+the route that source already has. It is not the message inbox of a
+session ([AIP-46](/docs/aip-46)). An entry carries at least `source`,
+`id` and `openedAt`.
+
+| `source` | Entry | Leaves when | Answer |
+|---|---|---|---|
+| `approval` | A `pending` approval request | It leaves `pending` | The verbs of §Human channels |
+| `harness-permission` | A permission a harness holds | It is answered or dropped | The held permission's route |
+| `question` | A structured question a session holds | It is answered or dropped | The question's route |
+| `session-waiting` | A session waiting for a free-text reply, as the host observes it | It receives a reply or ends | `answer`, the route that sends the session a message |
+| `notice` | An unread notice | It is marked read or dropped | None: it asks nothing. Marking it read is the only act |
+
+A reply to `session-waiting` is a message, not a decision: it approves
+nothing. A host lists one subject once: a held permission or question
+with a linked request is one entry.
+
+**Change event.** The host emits `inbox:changed` each time an entry
+enters or leaves. It carries no title, preview, input or fact: at most
+the `source` and the entry `id`. It only invites a reader to read again.
+
+A reader that does not know a `source` ignores the entry or shows it with
+no action.
+
+### Security of this amendment
+
+- A fact describes the session's checkout when the call is resolved, not
+  what the command then does: it can name another directory, another
+  branch or another remote ref, and the state can change before it runs.
+  An agent that can write the repository can change its branch and its
+  paths. For an act that matters, the service that performs it keeps its
+  own check.
+- A human who is asked about an act that depends on a fact SHOULD see the
+  recorded `facts` next to the preview.
+- An `allow` or `notify` with an unknown condition does not apply, so the
+  rules behind it decide. A rule meant to keep the person informed is
+  written without a condition, or with a plain `notify` behind it.
+
+### Backward compatibility of this amendment
+
+`notify`, `when`, the list form, `facts`, the notice and the inbox
+sources are new. A host implementing this amendment MUST treat a verdict,
+a rule field or a fact it does not know as §A rule that cannot be read
+says, never as `allow`.
+
+For a host that does not implement it, this is a recommendation, since it
+cannot be bound here: read `notify` as `ask`. The 1.6.0 text names no
+behaviour for an unknown verdict. A host that validates a setting against
+the 1.6.0 schema finds `notify`, or a list, invalid; treating that as a
+setting it cannot read, it asks the owner for every rule of the setting,
+its `deny` rules included (explicit denials of step 1 still refuse). A host that only
+skips what it does not know may fall to a looser rule. Because `when` is
+only allowed in a list, a host that ignores unknown rule fields still
+cannot apply a rule without its condition: it does not find a rule where
+it expects one. An operator SHOULD NOT write `notify` or `when` for a
+host that does not implement them. Not yet implemented.
+
 ## Rationale
 
 *To be authored. Defend: hash-chained append-only over signed snapshots,
@@ -2749,3 +3011,4 @@ Threats:
 | 1.4.1 | 2026-12-23 | Requestable targets (amendment): when the requester names the `target`, the host accepts only targets it declares as requestable, validates the pinned payload against the schema declared for that target, and derives the title and preview from the payload; the target then binds the decision, including delegation, to that payload. Additive. Reference implementation to follow in agentproto/ts. |
 | 1.5.0 | 2026-12-23 | Unified approvals amendment (draft): `category` (twelve values, `other` by default, never chosen by a model, a declared-only category never loosens a rule) and `source` `{ type, id, verified }`; four separate facts (subject, control, reason, state, with `unknown`) and list filters; `operationId` made by the host, one action one request, a voluntary request finds only its own record; rules `agent x tool(pattern) -> allow \| ask \| deny` that read the explicit denials of AIP-38 and the deny lists of AIP-42 (a grant or an allow list bounds what may be called and never waives an approval), with layers, `extends`, a defined pattern precision and one resolution algorithm (written rule, declared default, `"*"`), an unidentified agent given the strictest written answer and not delegable, a sub-agent bounded by its launcher; ordered `approver` responders on one record (doubt and silence move on, a no does not); exceptions for one use (`exception: none` closes), voluntary requests, refusal of the same content after a no on a controlled call and its reopening; `personal` approval only the owner answers; `decided`, `delivered`, `resumed` with at most one resumption and a proven origin conversation; two limits no setting changes. `auto` reads `allow`, `approve` reads `ask`, `agent` reads a named responder, `bypass` is removed for `allow`. The end date of a delegated power is unchanged. Additive. Not yet implemented. |
 | 1.6.0 | 2026-12-23 | Open subjects and joint approvals amendment (draft): the grammar of targets is open (a later amendment adds a space by prefix, form, default category and `source.type`; a reader that does not know a space or a `source.type` lists the request as `other`, unverified, never hides it, a host refuses to open one it does not implement, and a rule written for it is kept, reported and never loosens); `subjects`, other targets of one call computed by the host, resolved one by one with the strictest answer retained (equal strictness with different responders goes to the owner, every retained rule listed in `policyRuleIds`), a yes bound to the recorded subjects, the parts of a compound command a case of it; a responder entry may be a group `{ all: [...] }`, granted when every member approved the same `payloadHash`, each consent signed and recorded in `consents`, one no deciding, doubt, silence or the end of a power passing to the next responder, one identity counted once and the requester never, the `m-of-m` case of `quorum`. Additive. Not yet implemented. |
+| 1.7.0 | 2026-12-25 | Notify, rule conditions and inbox amendment (draft): verdict `notify` (`deny` > `ask` > `notify` > `allow`): the call passes, a grouped, bounded notice is written, nothing is signed or consumed, and it is `ask` when the notice cannot be written; `when` on a rule, written in a list, over facts the host computes (`git.*`, `review.*`, `session.*`), with three-valued logic: an unknown `allow` or `notify` does not apply, an unknown `ask` or `deny` asks and never loosens; a rule that cannot be read never loosens; the person's inbox as a read-only view with sources `session-waiting` and `notice` beside approvals, held permissions and questions, and the event `inbox:changed`. Additive. Not yet implemented. |

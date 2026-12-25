@@ -20,6 +20,9 @@ pattern and edit fields rather than draft from scratch.
 12. [Approval request: pinned payload, human channel, consume](#12-approval-request-pinned-payload-human-channel-consume)
 13. [Unified approvals: one tool, seven cases](#13-unified-approvals-one-tool-seven-cases)
 14. [Several subjects and a joint approval](#14-several-subjects-and-a-joint-approval)
+15. [Notify: let it run, show it to me](#15-notify-let-it-run-show-it-to-me)
+16. [A rule that depends on a fact](#16-a-rule-that-depends-on-a-fact)
+17. [The inbox: a waiting session and a notice](#17-the-inbox-a-waiting-session-and-a-notice)
 
 ---
 
@@ -1420,6 +1423,120 @@ minutes, or had its grant ended, the step would not be granted and the
 request would pass to `owner`; the vault keeper's consent would stay
 recorded and count for nothing. A call that later touches a second subject
 the record does not list is not covered by this yes.
+
+---
+
+## 15. Notify: let it run, show it to me
+
+The agent `gardener` may label tickets without asking, and the owner wants
+to see that it did.
+
+```yaml
+defaults:
+  "*": ask
+agents:
+  gardener:
+    rules:
+      "app:tickets/label": notify
+```
+
+Three calls run with no card. The owner finds one unread notice:
+
+```json
+{
+  "id": "ntc_01",
+  "agent": "operator://gardener",
+  "target": "app:tickets/label",
+  "policyRuleIds": ["gardener:app:tickets/label"],
+  "preview": { "ticket": "T-204", "label": "needs-repro" },
+  "firstAt": "2026-12-25T09:00:00.000Z",
+  "lastAt": "2026-12-25T09:04:00.000Z",
+  "count": 3
+}
+```
+
+Marking it read sets `readAt` and nothing else. A fourth call then starts a
+new notice. Had the host been unable to write a notice, the call would have
+asked.
+
+---
+
+## 16. A rule that depends on a fact
+
+`shipper` pushes on its own from a branch that is not protected, asks
+everywhere else, and always asks before pushing a change of the release
+keys.
+
+```yaml
+agents:
+  shipper:
+    rules:
+      "app:repo/push":
+        - { decision: allow, when: { field: git.protected_branch, eq: false } }
+        - { decision: ask, when: { field: git.changed_paths, contains: "release/keys.pub" } }
+        - ask
+```
+
+| Facts | Verdict | Why |
+|---|---|---|
+| protected `false`, path not changed | `allow` | The `allow` condition holds |
+| protected `false`, path changed | `ask` | Two conditions hold; the stricter wins |
+| protected `true`, path not changed | `ask` | Both conditions are false; the plain rule speaks |
+| repository unreadable | `ask` | The `allow` does not apply |
+
+With `not` instead: `{ not: { field: git.protected_branch, eq: true } }`
+is `unknown`, not `true`, when the repository cannot be read, so it allows
+nothing. The request records what was read:
+
+```json
+{
+  "$schema": "governance/v1",
+  "doctype": "approval-request",
+  "id": "apr_9d02b4",
+  "kind": "app-tool:app:repo/push",
+  "title": "Push fix-typo",
+  "target": "app:repo/push",
+  "payloadHash": "0a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef",
+  "status": "pending",
+  "requestedBy": { "sessionId": "ses_shipper1" },
+  "channels": ["ui_card"],
+  "requestedAt": "2026-12-25T10:00:00.000Z",
+  "policyRuleId": "shipper:app:repo/push",
+  "facts": {
+    "git.protected_branch": false,
+    "git.changed_paths": ["docs/guide.md", "release/keys.pub"]
+  }
+}
+```
+
+---
+
+## 17. The inbox: a waiting session and a notice
+
+```json
+[
+  {
+    "source": "session-waiting",
+    "id": "wait_ses_writer1",
+    "openedAt": "2026-12-25T10:05:00.000Z",
+    "sessionId": "ses_writer1",
+    "answer": { "method": "POST", "path": "/sessions/ses_writer1/prompt" }
+  },
+  {
+    "source": "notice",
+    "id": "ntc_01",
+    "openedAt": "2026-12-25T09:00:00.000Z"
+  }
+]
+```
+
+The first is answered by sending the session a message, which approves
+nothing. The second asks nothing. When either leaves, the host emits
+`inbox:changed`, here with no more than:
+
+```json
+{ "source": "notice", "id": "ntc_01" }
+```
 
 ---
 
