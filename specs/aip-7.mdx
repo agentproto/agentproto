@@ -2797,12 +2797,13 @@ every command. A glob such as `(git push*)` misses many writings of a push
 does not match MUST NOT be a broad `allow` or `notify` on the shell.
 
 **What this fact does not see.** A `pre-push` hook, another `git` found on
-the `PATH`, programs named by configuration or environment (such as
-`core.sshCommand` or a credential helper), configuration or refs that
-change between the reading and the run, and the remote side: a branch there
-that is a symbolic ref to a protected one, a file system that ignores case,
-a tag bearing a branch's name, or which repository the remote points at.
-Protection on the server stays necessary.
+the `PATH`, a shell alias or function named `git`, programs named by
+configuration or environment (such as `core.sshCommand` or a credential
+helper), configuration or refs that change between the reading and the
+run, and the remote side: a branch there that is a symbolic ref to a
+protected one, a file system that ignores case, a tag bearing a branch's
+name, or which repository the remote points at. Protection on the server
+stays necessary.
 
 #### Three values
 
@@ -2875,9 +2876,11 @@ shown, the audit line included, it is masked and bounded as `preview` is:
 a cut string ends in `...`, and a cut list ends with the element `...`.
 
 An approval is bound to its `payloadHash` and to the facts recorded on its
-request. Just before the call runs, the host reads them again, comparing
-the values before masking. When one differs, unknown included, the
-approval is not used (a held permission is `not_applied`) and the call is
+request. The host also keeps a digest of the values before masking,
+outside the record, never shown, and as durably as the request. Just before
+the call runs, it reads the facts again and compares. When one differs,
+unknown included, or when it cannot compare them, the facts count as
+changed: the approval is not used (a held permission is `not_applied`) and the call is
 resolved again on the new values: where it asks, a new request is opened,
 an exception to §One action, one request. A change of facts never widens
 an approval. A call that resolves to `deny` when it runs is treated as
