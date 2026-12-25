@@ -494,7 +494,7 @@ declaration.
 
 ## 7d. An app that needs a recent host
 
-An app that uses something agentproto 2.1.0 added. See [Minimum
+An app that uses something agentproto 2.4.0 added. See [Minimum
 release](../../../aip-53.mdx#minimum-release-requiresagentproto).
 
 ```md
@@ -505,16 +505,16 @@ name: Photo sorter
 version: 0.2.0
 agents: []
 requires:
-  agentproto: '2.1.0'
+  agentproto: '2.4.0'
 ui:
   path: .agentproto/ui/index.html
 ---
 ```
 
-Agentproto 2.1.0, 2.4.3 and 3.0.0 install it. Agentproto 2.0.9 refuses and
-says that 2.1.0 or later is needed; a version of the app already installed
-there stays as it was. The loader refuses the values `'2.1'`, `'^2.1.0'` and
-`'2.1.0-rc.1'`.
+Agentproto 2.4.0, 2.4.3 and 3.0.0 install it. Agentproto 2.3.9 refuses and
+says that 2.4.0 or later is needed; a version of the app already installed
+there stays as it was. The loader refuses the values `'2.4'`, `'^2.4.0'` and
+`'2.4.0-rc.1'`.
 
 ## 8. A consumer that requires Webpilot's tools
 

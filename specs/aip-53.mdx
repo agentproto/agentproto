@@ -1825,22 +1825,30 @@ It is a full `major.minor.patch` release and a minimum, not a range: that
 release and every later one satisfy it, a later major included. The loader
 MUST refuse any other shape. Omitted, the app declares no minimum.
 
-The host compares it with its own release. A host that is older, or that
+The host compares it with its own release. A prerelease or build suffix on
+the host's release is ignored, as for `apps[].version`: `2.1.0-rc.1`
+satisfies `2.1.0`. A host that is older, or that
 cannot tell which agentproto release it corresponds to, does not satisfy
 it. Such a host:
 
 - MUST refuse to install the app, to update it to that version, or to
   reload it from that manifest. A refusal MUST leave an app that is
   already installed as it was, with its data.
-- MUST refuse to start the app when it is already installed, for example
-  after the host went back to an older release. This covers `app_run`,
+- MUST refuse a new start of an app that is already installed, for example
+  after the host went back to an older release. That means `app_run`,
   its services, its own tools and the tools it exposes, `app_call` to one
   of its workflows, and every other run of its workflows, whether a
   person, a routine, a schedule or a retry starts it.
 - MUST NOT uninstall the app or remove its data because of this. The app
   starts again once the host is recent enough.
-- MAY keep serving the app's page and the host's own tools that page
-  uses, so that a person can still read their data.
+- MAY keep serving the app's page, with the host tools and the imported
+  tools its `ui.tools` lists. That is not read-only: those that write
+  still write.
+
+A session the app opened before is not a new start: a host MAY continue
+it. Its calls to the app's own and exposed tools, `app_call` to the app's
+workflows and runs of them are still refused. A host MAY still run the
+app's setup steps.
 
 The refusal MUST name the release the app needs and, when the host knows
 it, the host's own release.
@@ -1848,9 +1856,12 @@ it, the host's own release.
 A development build MAY count as the release it is about to become. It
 SHOULD then show that release where it reports its version.
 
-A host that predates this key refuses the manifest because the `requires`
-object is closed, and its message names the key, not a release. A page
-that offers the app SHOULD therefore state the release it needs.
+A host that predates this key refuses the manifest when it reads it,
+because the `requires` object is closed, and its message names the key,
+not a release. A page that offers the app SHOULD therefore state the
+release it needs. Such a host compares nothing when it starts an app that
+is already installed: the protection begins with the first release that
+knows the key.
 
 #### `apps` entries
 
