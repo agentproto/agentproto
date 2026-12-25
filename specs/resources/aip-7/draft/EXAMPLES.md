@@ -1526,7 +1526,7 @@ line, run in the session's directory.
 |---|---|
 | `git push` | `false` |
 | `git push origin topic` | `false` |
-| `git push origin HEAD` | `false` |
+| `git push origin topic:refs/heads/topic --no-verify` | `false` |
 | `git push origin HEAD:refs/heads/topic` | `false` |
 | `git push origin topic 2>&1` | `false` |
 | `git push origin HEAD:main` | `true` |
@@ -1537,6 +1537,12 @@ line, run in the session's directory.
 | `git push origin main topic` | `true` |
 | `git push --all origin` | `true` |
 | `git push --follow-tags origin main` | `true` |
+| `git push origin HEAD` | unknown |
+| `git push origin @` | unknown |
+| `git push origin HEAD:refs/heads/x:refs/heads/main` | unknown |
+| `git push origin :refs/heads/x:refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic2>&1` | unknown |
+| `git push origin ""` | unknown |
 | `git push origin HEAD:topic` | unknown |
 | `git push origin v1.0:topic` | unknown |
 | `git push origin --delete topic` | unknown |
@@ -1578,7 +1584,17 @@ The same setup with one change:
 | `push.default=upstream`, upstream of `topic` is `main` | `git push` | `true` |
 | same | `git push origin topic` | unknown |
 | `push.default=matching` | `git push` | unknown |
-| upstream of `topic` is `main`, `push.default` unset | `git push` | `false` |
+| upstream of `topic` is `main`, `push.default` unset | `git push` | unknown |
+| upstream of `topic` is `main`, `push.default=current` | `git push` | unknown |
+| `topic` has no upstream | `git push` | unknown |
+| `refs/heads/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
+| same | `git push origin @` | unknown |
+| same | `git push` | `false` |
+| `refs/tags/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
+| `refs/remotes/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
+| `refs/remotes/HEAD/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
+| `release2` is protected too | `git push origin HEAD:refs/heads/release2>&1` | unknown |
+| `push.pushOption=merge` | `git push origin topic` | unknown |
 | `remote.origin.push=refs/heads/topic:refs/heads/main` | `git push` | `true` |
 | same | `git push origin topic` | unknown |
 | a tag named `topic` | `git push origin topic` | unknown |

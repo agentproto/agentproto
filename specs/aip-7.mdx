@@ -2637,7 +2637,9 @@ status. The host keeps at least:
 - **No call hides another.** Only calls with the same `agent`, `target`,
   `policyRuleIds`, `inputHash` and `facts` are grouped in one unread
   notice, which raises `count`: two different commands of a shell are two
-  notices. A notice marked read is not reused.
+  notices. `facts` are compared before masking, by a digest kept as §Time
+  of evaluation keeps one for a request; calls that cannot be compared are
+  not grouped. A notice marked read is not reused.
 - Marking read names the `count` the person saw, and reaches no further:
   a call beyond it stays unread, in a new notice.
 - Retention is bounded and the bound is the host's. A host that drops an
@@ -2724,18 +2726,24 @@ recognize it.
 command it is about to let run and the git configuration that command will
 obtain (system, global, repository, worktree and included files, and the
 environment, `GIT_CONFIG_*` variables included), in the directory the
-command will run in, as changed by `-C`. A command text, a configuration
-or a directory it cannot read or prove leaves the fact unknown, as does a
-command that does not push. The protected names are those of
+command will run in, as changed by `-C`. The repository, `HEAD` and refs
+it reads are those the command will use, `GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_COMMON_DIR` and similar variables already set in its environment
+included. A command text, a configuration, a repository or a directory it
+cannot read or prove leaves the fact unknown, as does a command that does
+not push. The protected names are those of
 `git.protected_branch`, whatever the remote.
 
 **What is understood.** Anything else makes the fact unknown, even in a
 command that names a protected branch.
 
-- **Command.** `git [-C <path>] push [<option>...] [<remote>
-  [<refspec>...]]`, where every word, bare or quoted, has only ASCII
-  letters, digits and `_ . / : + - = @`. It MAY end with exactly `2>&1`,
-  which changes no destination and whose `&` separates no parts. Braces,
+- **Command.** `git [-C <path>] push [<remote> [<refspec>...]]`, with
+  options before or after them; a word that starts with `-` is an option,
+  never a name. Words are separated by spaces or tabs, and each, bare or
+  quoted, is not empty and has only ASCII letters, digits and
+  `_ . / : + - = @`. The command MAY end with `2>&1`, a word of its own
+  preceded by a blank, which changes no destination and whose `&`
+  separates no parts. Braces,
   `*`, `?`, `[`, `~`, `$`, a line continuation, an assignment or a wrapper
   before `git` (`sudo`, `env`), another redirection and any option before
   `push` other than `-C` are therefore unknown.
@@ -2766,22 +2774,33 @@ command that names a protected branch.
 
 **`false`** only when `true` does not apply, nothing of **Never `false`**
 applies, the command is simple and alone (no `|`, `&`, `&&`, `||`, `;` or
-newline), and every destination is proven an unprotected branch in one of
-two ways. The host does not otherwise reproduce how git maps a name.
+newline), and every destination is proven an unprotected branch. The host
+does not otherwise reproduce how git maps a name. A destination is proven
+when it is written in full: `[+]<src>:refs/heads/<n>`, `:refs/heads/<n>`,
+or `refs/heads/<n>` under `-d` or `--delete`, in a refspec with at most one
+`:`, where `<n>` is a branch name git accepts
+(`git check-ref-format --branch`).
 
-- It is written in full: `[+]<src>:refs/heads/<n>`, `:refs/heads/<n>`, or
-  `refs/heads/<n>` under `-d` or `--delete`.
-- It is a lone `<n>`, or `HEAD`, `@` or no refspec with `<n>` the current
-  branch, without `-d` or `--delete`, and all of: `<n>` is the exact name
-  of a local branch that is not a symbolic ref and that no local tag also
-  has; the remote has no `remote.<name>.push` entry; `push.default` is not
-  `upstream` or `tracking`, nor, without refspec, `matching` or `nothing`.
+**Without a written destination**, two more forms are proven: a lone branch
+name `<n>`, a leading `+` aside and never `HEAD` or `@`; or no refspec,
+with `<n>` the current branch. Both need all of: no `-d`, `--delete`,
+`--all` or `--branches`; `<n>` is the exact name of a local branch that is
+not a symbolic ref and that no local tag also has; and the host has read
+every setting that decides where git pushes: the remote chosen,
+`remote.<name>.push` (none), `push.default` (not `upstream` or `tracking`),
+`remote.<name>.mirror`, `push.followTags`, `push.pushOption`, the
+submodule settings and the environment. No refspec also needs
+`push.default` unset, `simple` or `current`, `branch.<n>.remote` set, and
+`branch.<n>.merge` with the single value `refs/heads/<n>`.
 
-Everything else is unknown.
+Everything else is unknown: `HEAD` or `@` alone is `true` when the current
+branch is protected, and unknown otherwise, because git first looks for a
+ref of that name.
 
 **Never `false`:** `--mirror`, `remote.<name>.mirror`, `--prune`,
 `--tags`, `--follow-tags`, `push.followTags` without `--no-follow-tags` (a
-tag can trigger a publication), `tag <name>`, and a push that would also
+tag can trigger a publication), `push.pushOption` (the server may act on
+it), `tag <name>`, and a push that would also
 push submodules (`--recurse-submodules` or `push.recurseSubmodules` set to
 `on-demand` or `only`, or `submodule.recurse` with the latter unset).
 
@@ -2797,13 +2816,13 @@ every command. A glob such as `(git push*)` misses many writings of a push
 does not match MUST NOT be a broad `allow` or `notify` on the shell.
 
 **What this fact does not see.** A `pre-push` hook, another `git` found on
-the `PATH`, a shell alias or function named `git`, programs named by
-configuration or environment (such as `core.sshCommand` or a credential
-helper), configuration or refs that change between the reading and the
-run, and the remote side: a branch there that is a symbolic ref to a
-protected one, a file system that ignores case, a tag bearing a branch's
-name, or which repository the remote points at. Protection on the server
-stays necessary.
+the `PATH`, a shell function named `git`, any shell alias that changes a
+word of the command, programs named by configuration or environment (such
+as `core.sshCommand` or a credential helper), configuration or refs that
+change between the reading and the run, and the remote side: a branch
+there that is a symbolic ref to a protected one, a file system that
+ignores case, a tag bearing a branch's name, or which repository the
+remote points at. Protection on the server stays necessary.
 
 #### Three values
 
@@ -2880,8 +2899,8 @@ request. The host also keeps a digest of the values before masking,
 outside the record, never shown, and as durably as the request. Just before
 the call runs, it reads the facts again and compares. When one differs,
 unknown included, or when it cannot compare them, the facts count as
-changed: the approval is not used (a held permission is `not_applied`) and the call is
-resolved again on the new values: where it asks, a new request is opened,
+changed: the approval is not used (a held permission is `not_applied`) and
+the call is resolved again on the new values: where it asks, a new request is opened,
 an exception to §One action, one request. A change of facts never widens
 an approval. A call that resolves to `deny` when it runs is treated as
 under any `deny` (§Exceptions, voluntary requests and refusals).
