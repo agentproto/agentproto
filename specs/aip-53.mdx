@@ -11,7 +11,7 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.3.0
+version: 1.4.0
 updated: 2026-12-25
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-25
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.3.0 |
+| Version | 1.4.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -1846,9 +1846,15 @@ it. Such a host:
   still write.
 
 A session the app opened before is not a new start: a host MAY continue
-it. Its calls to the app's own and exposed tools, `app_call` to the app's
-workflows and runs of them are still refused. A host MAY still run the
-app's setup steps.
+it, or MAY refuse to resume it, restart it or hand it off to a new session
+([AIP-46](/docs/aip-46#apply-classes) defines restart and handoff). Such a
+refusal MUST leave the session's `id` and `status` as they were, so the
+session is not marked failed, and MUST NOT delete or rewrite its recorded
+history. The host MAY add a note of the refusal to that history.
+
+The session's calls to the app's own and exposed tools, `app_call` to the
+app's workflows and runs of them are still refused. A host MAY still run
+the app's setup steps.
 
 The refusal MUST name the release the app needs and, when the host knows
 it, the host's own release.
@@ -3423,6 +3429,11 @@ schema rejects an `APP.md` carrying it, since the object is closed: the app
 is not installed there, which is also what the key asks for. The schema
 string `app/v1` is unchanged.
 
+**`requires.agentproto` and existing sessions, amendment (2026-12-25).**
+A host that continues the sessions an app opened before is unaffected. A
+host that refuses to and, in doing so, changes the session's `status` or
+deletes or rewrites its history MUST stop. The schema is unchanged.
+
 **`ui.hidden` and `ui.crossApp` amendment (2026-12-24).** Purely additive:
 both are new OPTIONAL keys of the `ui` block, and a `ui` block without
 them keeps its meaning. A host built against the earlier schema rejects an
@@ -3770,3 +3781,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | 1.1.0 | 2026-12-15 | Added optional published record schemas and named storage requirements. |
 | 1.2.0 | 2026-12-24 | Added optional `ui.hidden` (leave the app out of the launcher) and `ui.crossApp` (tools of other apps a screen may call, with the rules a host applies on each call). |
 | 1.3.0 | 2026-12-25 | Added optional `requires.agentproto`, the oldest agentproto release an app runs on, with what an older host refuses. |
+| 1.4.0 | 2026-12-25 | A host older than `requires.agentproto` may also refuse to resume, restart or hand off a session the app opened before; the refusal must leave the session's `id`, `status` and recorded history as they were, apart from a note of the refusal. |
