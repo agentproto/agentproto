@@ -1468,9 +1468,10 @@ to write a notice, the call would have asked.
 
 ## 16. A rule that depends on a fact
 
-`shipper` pushes on its own when no destination is protected, asks
-otherwise, and asks whenever its checkout changes the release keys. The
-plain `ask` on the shell speaks for the commands the glob does not match.
+`shipper` pushes on its own when every destination is written in full and
+unprotected, asks otherwise, and asks whenever its checkout changes the
+release keys. The plain `ask` on the shell speaks for the commands the glob
+does not match.
 
 ```yaml
 agents:
@@ -1524,11 +1525,13 @@ line, run in the session's directory.
 
 | Command | Value |
 |---|---|
-| `git push` | `false` |
-| `git push origin topic` | `false` |
+| `git push` | unknown |
+| `git push origin topic` | unknown |
 | `git push origin topic:refs/heads/topic --no-verify` | `false` |
 | `git push origin HEAD:refs/heads/topic` | `false` |
-| `git push origin topic 2>&1` | `false` |
+| `git push origin HEAD:refs/heads/topic 2>&1` | `false` |
+| `git push origin :refs/heads/dev` | `false` |
+| `git push origin --delete refs/heads/dev` | `false` |
 | `git push origin HEAD:main` | `true` |
 | `git push origin HEAD:heads/main` | `true` |
 | `git push origin +main` | `true` |
@@ -1546,26 +1549,26 @@ line, run in the session's directory.
 | `git push origin HEAD:topic` | unknown |
 | `git push origin v1.0:topic` | unknown |
 | `git push origin --delete topic` | unknown |
-| `git push --tags origin topic` | unknown |
+| `git push --tags origin HEAD:refs/heads/topic` | unknown |
 | `git push origin v1.0` | unknown |
 | `git push origin HEAD:refs/tags/v2` | unknown |
 | `git push origin :` | unknown |
 | `git push --mirror origin` | unknown |
 | `git push --dele origin main` | unknown |
-| `git push https://example.com/repo.git topic` | unknown |
-| `git -c push.default=current push` | unknown |
-| `GIT_DIR=other git push` | unknown |
+| `git push https://example.com/repo.git HEAD:refs/heads/topic` | unknown |
+| `git -c push.default=current push origin HEAD:refs/heads/topic` | unknown |
+| `GIT_DIR=other git push origin HEAD:refs/heads/topic` | unknown |
 | `git push origin HEAD:refs/heads/{topic,main}` | unknown |
 | `git push origin HEAD:refs/heads/mai?` | unknown |
-| `git push origin topic \` then `main` on the next line | unknown |
-| `git push origin topic > out.txt` | unknown |
-| `git push origin topic 2>&1 \| tail -5` | unknown |
-| `git push origin HEAD 2>&1 \| git symbolic-ref HEAD refs/heads/main` | unknown |
-| `git push origin HEAD & git symbolic-ref HEAD refs/heads/main` | unknown |
-| `git push origin topic && echo done` | unknown |
+| `git push origin HEAD:refs/heads/topic \` then `main` on the next line | unknown |
+| `git push origin HEAD:refs/heads/topic > out.txt` | unknown |
+| `git push origin HEAD:refs/heads/topic 2>&1 \| tail -5` | unknown |
+| `git push origin HEAD:refs/heads/topic 2>&1 \| git symbolic-ref HEAD refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic & git symbolic-ref HEAD refs/heads/main` | unknown |
+| `git push origin HEAD:refs/heads/topic && echo done` | unknown |
 | `git push origin main && echo done` (the first part) | `true` |
-| `sudo git push origin topic` | unknown |
-| `git commit -m wip && git push` (the second part) | unknown |
+| `sudo git push origin HEAD:refs/heads/topic` | unknown |
+| `git commit -m wip && git push origin HEAD:refs/heads/topic` (the second part) | unknown |
 | `git status` | unknown |
 
 The same setup with one change:
@@ -1579,28 +1582,17 @@ The same setup with one change:
 | same, `remote.origin.push=refs/heads/main`, `main` checked out | `git push` | `true` |
 | `push.default=upstream`, `branch.main.merge=refs/heads/dev`, no `branch.main.remote` | `git push origin main` | `true` |
 | `push.default=upstream`, two `branch.main.merge` values | `git push origin main` | `true` |
-| `refs/heads/alias` is a symbolic ref to `main` | `git push origin alias` | unknown |
-| `HEAD` names that `alias` | `git push origin HEAD` | `true` |
+| `HEAD` names `alias`, a symbolic ref to `main` | `git push origin HEAD` | `true` |
 | `push.default=upstream`, upstream of `topic` is `main` | `git push` | `true` |
-| same | `git push origin topic` | unknown |
-| `push.default=matching` | `git push` | unknown |
-| upstream of `topic` is `main`, `push.default` unset | `git push` | unknown |
-| upstream of `topic` is `main`, `push.default=current` | `git push` | unknown |
-| `topic` has no upstream | `git push` | unknown |
-| `refs/heads/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
-| same | `git push origin @` | unknown |
-| same | `git push` | `false` |
-| `refs/tags/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
-| `refs/remotes/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
-| `refs/remotes/HEAD/HEAD` is a symbolic ref to `main` | `git push origin HEAD` | unknown |
-| `release2` is protected too | `git push origin HEAD:refs/heads/release2>&1` | unknown |
-| `push.pushOption=merge` | `git push origin topic` | unknown |
 | `remote.origin.push=refs/heads/topic:refs/heads/main` | `git push` | `true` |
-| same | `git push origin topic` | unknown |
-| a tag named `topic` | `git push origin topic` | unknown |
-| `HEAD` detached | `git push` | unknown |
-| same | `git push origin HEAD:refs/heads/topic` | `false` |
-| the shell may be in another directory the host does not follow | `git push` | unknown |
+| `release2` is protected too | `git push origin HEAD:refs/heads/release2>&1` | unknown |
+| `push.pushOption=merge` | `git push origin HEAD:refs/heads/topic` | unknown |
+| `HEAD` detached | `git push origin HEAD:refs/heads/topic` | `false` |
+| the shell may be in another directory the host does not follow | `git push origin HEAD:refs/heads/topic` | unknown |
+| `push.recurseSubmodules=check`, then `submodule.recurse=true` | `git push origin topic` | unknown |
+| same | `git push origin HEAD:refs/heads/topic` | unknown |
+| same | `git push --no-recurse-submodules origin HEAD:refs/heads/topic` | `false` |
+| same | `git push --no-recurse-submodules --recurse-submodules=on-demand origin HEAD:refs/heads/topic` | unknown |
 
 ---
 
