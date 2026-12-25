@@ -1538,7 +1538,10 @@ upstream `origin/topic`; no push setting. Each command is the whole line.
 | `git push https://example.com/repo.git topic` | unknown |
 | `git -c push.default=current push` | unknown |
 | `GIT_DIR=other git push` | unknown |
-| `git push origin topic 2>&1` | unknown |
+| `git push origin topic 2>&1` | `false` |
+| `git push origin topic 2>&1 \| tail -5` (the first part) | `false` |
+| `git push origin topic > out.txt` | unknown |
+| `sudo git push origin topic` | unknown |
 | `git commit -m wip && git push` (the second part) | unknown |
 | `git status` | unknown |
 

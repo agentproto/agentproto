@@ -2727,11 +2727,16 @@ is one unknown destination.
 
 - **Command.** `git [-C <path>] push [<option>...] [<remote>
   [<refspec>...]]`, in literal words. `-C` only with a path the host can
-  follow. Unknown: an alias, script, shell function, variable,
-  substitution or quoting the host cannot resolve; an assignment, another
-  command or a redirection around it; `-c`, `--config-env`, `--git-dir`,
-  `--work-tree` or any other option before `push`; a part after the first
-  of a compound command.
+  follow. The command MAY end with exactly `2>&1`, which changes no
+  destination and whose `&` separates no parts. Unknown: an alias, script,
+  shell function, variable, substitution or quoting the host cannot
+  resolve; an assignment or a wrapper before `git` (`sudo`, `env`,
+  `xargs`); any other redirection, to a file or another descriptor; `-c`,
+  `--config-env`, `--git-dir`, `--work-tree` or any other option before
+  `push`; a part after the first of a compound command.
+- **Compound commands** are read part by part: in
+  `git push origin topic 2>&1 | tail -5` the first part is read as usual,
+  and the `git.*` facts of the next are unknown.
 - **Options**, spelled in full and one per word (an abbreviation or a
   bundle is unknown): `-f`, `--force`, `--force-with-lease[=...]`,
   `--force-if-includes`, `--no-force-if-includes`, `-u`,
@@ -2787,6 +2792,16 @@ tag can trigger a publication), and a push that would also push
 submodules (`--recurse-submodules` or `push.recurseSubmodules` set to
 `on-demand` or `only`, or `submodule.recurse` with the latter unset).
 None of them names a certain destination by itself.
+
+**Writing rules on this fact.** A command that does not push is unknown,
+not `false`, even when read with certainty: otherwise an `allow` on
+`eq: false` written for the whole shell would let any command that is not
+a push through. So a rule that reads this fact is written on a pattern
+limited to push commands: an `ask` or `deny` on a wider one asks at every
+command. A glob such as `(git push*)` does not match every way of writing
+a push (`git -C <path> push`, `sudo git push`), and a push after `cd` is a
+part it matches with unknown facts. What speaks for the forms it does not
+match MUST NOT be a broad `allow` or `notify` on the shell.
 
 **What this fact does not see.** A `pre-push` hook, another `git` found
 on the `PATH`, configuration or refs that change between the reading and
