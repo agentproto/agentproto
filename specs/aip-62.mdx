@@ -794,9 +794,11 @@ reviewed checkout.
 
 **After a round.** A `pass` ends the loop only if `HEAD` is still the
 attested commit, no tracked file has uncommitted changes, and the attestation
-is not marked `dirty`.
+is not marked `dirty`. Otherwise that `pass` stops the loop without success.
+On a `block`, neither a moved head nor a dirty checkout stops the loop.
 
-Only `block` sends findings to the author. The findings are:
+Only `block` sends findings to the author. A `block` in the last allowed round
+stops the loop, and its findings are not sent. The findings are:
 
 - each on one line;
 - bounded in size;
@@ -813,7 +815,7 @@ are not a new head.
 | About | The loop stops on |
 |---|---|
 | Verdict and rounds | `pass`; the round limit; an `incomplete` verdict; a failed or superseded round; changed review rules |
-| Checkout | a moved head; a dirty checkout; an unchanged head; a rewritten history; a changed branch |
+| Checkout | on a `pass`: a moved head or a dirty checkout; after the author's turn: an unchanged head; after a round or the author's turn: a rewritten history or a changed branch |
 | Author | an ended or unresponsive author; a failed or interrupted author turn |
 | Host and caller | a withdrawn access right; an internal error; a cancel |
 
@@ -823,7 +825,10 @@ MUST NOT cancel a loop that they did not start:
 
 - the author session;
 - any session launched from it, directly or not;
-- a caller whose launch chain the host cannot read in full.
+- a session whose launch chain the host cannot read in full.
+
+How a caller with no session identity is treated is host-defined. Cancelling
+a round of a running loop is cancelling the loop, and the same rule applies.
 
 **Human request.** Every stop other than `pass` and cancel opens one request
 for a human ([AIP-7](/docs/aip-7) `approver: human`), which no delegate may
@@ -1266,12 +1271,12 @@ attestation with a composed lane, are in `EXAMPLES.md`.
 | Concern | Source (in `agentproto/ts`) |
 |---|---|
 | Manifest parse, cross-field rules, placeholders | `packages/review/src/manifest.ts`, `placeholders.ts` |
-| Packs: parse, resolution, digest | `packages/review/src/packs.ts`; loader and trust in `packages/runtime/src/review-pack-loader.ts` |
+| Packs: parse, resolution, digest | `packages/review/src/packs.ts`; loader and trust in `packages/runtime/src/review/pack-loader.ts` |
 | Compile to a workflow | `packages/review/src/compile.ts` |
 | Agent-lane contract, prompt, verdict file | `packages/review/src/agent-lane.ts` |
 | Attestation, fold, canonical JSON | `packages/review/src/types.ts`, `attestation.ts`, `verdict.ts`, `canonical-json.ts` |
-| Runner, reviewer host, ledger | `packages/runtime/src/review-runner.ts`, `review-reviewer-host.ts`, `review-ledger.ts` |
-| Signing, composition | `packages/runtime/src/review-signing.ts`, `review-compose.ts` |
+| Runner, reviewer host, ledger | `packages/runtime/src/review/runner.ts`, `reviewer-host.ts`, `ledger.ts` |
+| Signing, composition | `packages/runtime/src/review/signing.ts`, `compose.ts` |
 | Review loop | `packages/runtime/src/review/loop.ts` |
 | CLI verbs (`run`, `verify`, `init`, …) | `packages/cli/src/commands/review.ts`, `review-init.ts`, `docs/cli/verbs/review.md` |
 
@@ -1389,7 +1394,9 @@ round fixes the manifest, rubric, and pack digests, so editing one of them
 during the loop stops it instead of loosening the review. Command-check
 scripts are not fixed, so a `pass` reached after the author changed one
 reflects the changed script. The cancel rule keeps the author from removing
-the stop, and with it the human request. Loop state that is lost on a
+the stop of a loop it did not start, and with it the human request. A loop
+started by the author, or by a session launched from it, can be cancelled by
+the session that started it, with no human request. Loop state that is lost on a
 restart takes a pending stop with it. Findings are model text: keeping each
 on one line, bounded, and marked as review output limits what injected text
 can imitate, but does not make it trustworthy. The reference host treats a
