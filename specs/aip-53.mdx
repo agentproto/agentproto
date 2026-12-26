@@ -11,8 +11,8 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.4.0
-updated: 2026-12-25
+version: 1.5.0
+updated: 2026-12-27
 ---
 
 | Field | Value |
@@ -20,7 +20,7 @@ updated: 2026-12-25
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.4.0 |
+| Version | 1.5.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -333,6 +333,7 @@ interface AppUiDefinition {
   port?:         number                      // preferred local port hint for `app serve`
   hidden?:       boolean                     // keep the app out of the launcher, see "Hiding an app from the launcher"
   crossApp?:     AppUiCrossApp[]             // tools of other apps this screen may call, see "A screen calling another app"
+  remote?:       AppUiRemote                 // what the owner may do from a messaging client, see "Owner opening from a messaging client"
   csp?: {
     connectDomains?:  string[]
     resourceDomains?: string[]
@@ -343,6 +344,12 @@ interface AppUiDefinition {
 interface AppUiCrossApp {
   app:    string      // the id of the target app
   tools:  string[]    // at least one tool id, no duplicates
+}
+
+interface AppUiRemote {
+  open?:  string[]    // writes this app opens to the owner; each in `ui.tools`, never closed, no approval, trivial cost, risk_level <= 1
+  close?: string[]    // reads this app closes to the owner; wins over `open`
+  page?:  string      // landing sub-path: plain segments, no `..`, no query, no fragment
 }
 
 interface AppUiInstall {
@@ -569,6 +576,21 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     here: the host decides it on every call (see [A screen calling
     another app](#a-screen-calling-another-app)).
 
+18. **`ui.remote` is closed and checked in shape.** When `ui.remote` is
+    present it MUST be an object with no key besides `open`, `close` and
+    `page`. `open` and `close` MUST each be an array of non-empty strings
+    with no surrounding whitespace and no duplicate. Every `open` entry
+    MUST also be in `ui.tools` and MUST NOT name `app_tool_call` or
+    `app_link_mint`. `page` MUST be a relative path of plain segments
+    (letters, digits, `.`, `_`, `~`, `-`), with no empty segment, no `.` or
+    `..` segment, no `?` and no `#`. `defineApp` and the loader MUST refuse
+    a definition that violates any of these. Whether an `open` tool is in
+    the host's closed set, and whether it has no approval, a trivial cost
+    and a `risk_level` of at most 1, is the host's check, made against the
+    tool's own TOOL.md when it installs the app and again on every call
+    (see [Owner opening from a messaging
+    client](#owner-opening-from-a-messaging-client)).
+
 ### Emitted layout
 
 `emit(dir)` (equivalently, a conforming host's install/write path) MUST
@@ -623,6 +645,7 @@ ui:                                 # only when `ui` is set
   port: 4173
   hidden: true                       # only when `ui.hidden` is set
   crossApp: [{ app: "@owner/other-app", tools: [tool_id, ...] }]   # only when `ui.crossApp` is set
+  remote: { open: [tool_id, ...], close: [tool_id, ...], page: "…" }   # only when `ui.remote` is set
   csp: { connectDomains: [...], resourceDomains: [...] }
   install: { shortName: "…", themeColor: "#…", backgroundColor: "#…", display: standalone, icons: [{ path: "…", sizes: "…" }] }   # only when `ui.install` is set
 artifact: { path: .agentproto/artifact/index.html, title: "…", description: "…" }
@@ -2251,6 +2274,12 @@ whatever the device's grant. Absent, or `true`, leaves the decision to the grant
 host MAY change that default for apps that declare nothing; the reference host
 keeps them open while it is used among trusted devices only.
 
+`access.remote: false` also refuses an owner opening from a messaging
+client ([Owner opening from a messaging
+client](#owner-opening-from-a-messaging-client)): the app's statement that
+it is not to be opened from elsewhere does not depend on the way it is
+opened.
+
 ### The 2026-11-30 link-token amendment (draft)
 
 A host that reaches its human over a channel (a messaging adapter, a
@@ -2320,6 +2349,146 @@ for any id; an issued `session` token runs to its own (short) expiry;
 and nothing here authenticates the messaging platform's own
 infrastructure. Signature comparison MUST be constant-time.
 
+### Owner opening from a messaging client
+
+A link token needs the app's own `ui.toolScope` and a minted link. This
+section adds a second way to open a screen from a messaging client: the
+host lets its **owner** open any installed app's screen, read-only by
+default, with nothing app-specific to write. The link tokens above are
+unchanged and stay the way for guests, sessions and approvals: no
+`ui.toolScope`, no link minted. The rules below apply only to a host that
+offers this opening; a host that does not offer it ignores them.
+
+1. **Off by default, and two separate lists.** The host keeps an owner
+   list (account ids of the messaging client) and one global switch. With
+   an empty list or the switch off, the host MUST refuse every opening.
+   The owner list is not the list of people allowed to answer approvals
+   ([AIP-7](/docs/aip-7)): being able to approve does not imply being able
+   to read every app. No agent tool MAY write the owner list or the
+   switch. Reason: an agent that could widen who reads the apps would
+   widen it for whoever steers the agent.
+2. **The entry page belongs to the host.** It is served at
+   `/apps/<appId>/open/<client>[/<page>]`, not by the app. The address
+   carries no secret and does not expire. `<client>` names the messaging
+   client; for Telegram it is `telegram` and the proof is the Mini App
+   `initData`. The page MUST read the proof, erase it from the address at
+   once, never store it (no session storage, no local storage), not load
+   the client's own script, and refuse to be framed by a page of the same
+   origin. `<page>` is a sub-path of the app's screen and follows the
+   segment rules of `ui.remote.page`; the host MUST refuse one that does
+   not. Reason: the address is shared and logged, so it can hold nothing
+   worth stealing.
+3. **The proof is checked in full.** The host MUST accept a proof only if
+   it is all of: authentic; at most 300 seconds old, with at most a small
+   skew into the future; issued for a bot the host is configured to
+   accept; and from an account in the owner list. For Telegram, authentic
+   means either the HMAC with the bot token, or the Ed25519 `signature`
+   checked with Telegram's public key and the bot id. A host SHOULD prefer
+   the second, since it needs no bot secret. Comparisons MUST be
+   constant-time.
+4. **A proof is bound to the first app it opens.** The host remembers the
+   proof's hash until the proof expires and MUST refuse it for any other
+   app. Using it again for the same app is allowed. Reason: a proof
+   captured while opening one app must not open the others.
+5. **The page gets a code, never the key.** The host page hands the app
+   page a single-use code, valid at most 60 seconds and bound to the app,
+   in the URL fragment. The host's bridge script, the first script of the
+   app page, MUST erase the fragment, swap the code for a session key and
+   keep the key in memory only. Reason: a value placed in the fragment
+   stays readable in the browser's performance entries, so it must be
+   worthless once used.
+6. **The session key is narrow and checked on every call.** It is scoped
+   to one app and lives at most 12 hours. On EVERY call the host MUST
+   check again that the owner is still listed, the switch is on, the app
+   has not been closed by the owner, `access.remote` is not `false` and
+   the app is not isolated. Removing access therefore acts on pages that
+   are already open. After a reload the key is gone: the page MUST tell
+   the user to open the app again from the chat.
+7. **What is callable.** A tool is open only if all three hold:
+   (a) it is in THIS app's `ui.tools`; (b) it is classified as a read;
+   (c) it is not in the host's closed set (rule 8). The class is decided
+   AFTER resolving who runs the tool:
+   - a tool the host runs is a read only if the host's own read list says
+     so;
+   - a tool the app provides is a read only by its `exposes` entry with
+     `access: read`, or by its TOOL.md with `risk_level` 0, `cost_class`
+     `trivial` and no approval ([AIP-14](/docs/aip-14)).
+
+   An app tool never becomes a read because it bears the name of a host
+   read. A tool the host cannot classify, or that has no description, is
+   closed. Reason: the name is the caller's claim, the resolution is the
+   host's fact.
+8. **The closed set.** An app never opens: spending, starting agents,
+   installing, updating or removing apps, approvals (they keep their own
+   page), credentials and accounts, devices and pairing, tunnels, host
+   configuration, host files and terminals. This includes the READS of
+   those. A host MAY reopen one such read, after checking that its output
+   holds no secret and no signed link. Reason: a read of a credential list
+   is the credential.
+9. **The route decides the app.** For the data plane (`app_data_*`,
+   `app_state_*`) the host MUST force the app id of the route and MUST NOT
+   trust the one the page sends. For an envelope tool, one that calls
+   another tool, the checks of rules 7 and 8 apply to the inner tool.
+10. **`ui.crossApp` through an owner opening.** A read declared in
+    `ui.crossApp` is callable if the target tool is a read the target
+    exposes (rule 2 of [A screen calling another
+    app](#a-screen-calling-another-app)), is not in the closed set, is not
+    closed by the target's `ui.remote.close`, and the target app is not
+    closed by the owner, isolated or `access.remote: false`. A target read
+    needs no entry in the target's `ui.tools`, as in rule 3 of that
+    section. A write is refused. Rule 5 of that section is unchanged: a
+    LINK token never opens another app. It differs here because the holder
+    of this key is the proven owner, not a guest holding a forwardable
+    link, and the key is a token of its own kind, scoped to one app. The call is
+    refused, not narrowed, if any check above fails.
+11. **`ui.remote`.** An app MAY declare an optional, closed block:
+    - `open`: tool ids of writes this app opens to the owner. Each MUST be
+      in `ui.tools`, MUST NOT be in the closed set, and MUST NOT be a tool
+      with an approval, a cost class other than `trivial`, or a
+      `risk_level` above 1.
+    - `close`: tool ids of reads this app closes. Close wins over open.
+    - `page`: the landing sub-path, plain segments, no `..`, no query, no
+      fragment.
+
+    Absent, the owner opening is reads only. The host checks each `open`
+    entry against the tool's own TOOL.md, and refuses a tool it cannot
+    check (an imported one, for instance). Because a card can be wrong,
+    the install or update plan MUST show the owner the tools listed in
+    `ui.remote.open`.
+12. **`access.remote: false` and isolated apps.** `access.remote: false`
+    now also refuses the owner opening, as it refuses a device ([Remote
+    access](#remote-access)). An isolated app, one served only on the host
+    machine, is refused too.
+13. **A distinct refusal.** A host MUST refuse an action that can only be
+    done on the host with the stable code `host_only`, distinct from the
+    codes for an expired session and for withdrawn access, so the bridge
+    can show a clear message for each.
+14. **Rate limit and audit.** The host SHOULD rate-limit the entry and
+    exchange routes. It MUST write one audit line per opening and one per
+    refusal. A line MUST NOT hold a proof, a code or a key.
+15. **Threat model.** Someone who takes over the owner's messaging account
+    can read what is open until access is withdrawn, but cannot spend,
+    install or read credentials. Apps served from one shared origin are
+    separated by the rules above and not by the browser: what an app
+    stores in the browser is visible to the others. A host that installs
+    apps from unknown authors SHOULD give each app its own origin. A
+    stolen bot token lets someone forge an HMAC proof, not an Ed25519 one.
+    Session keys already issued are not cut by changing the bot token:
+    only the per-call checks of rule 6 cut them.
+
+```yaml
+ui:
+  path: .agentproto/ui/index.html
+  tools: [notes.list, notes.search, notes.pin]
+  remote:
+    open: [notes.pin]
+    close: [notes.search]
+    page: reports/today
+```
+
+A notes app that lets the owner pin a note from a chat, and keeps its
+search closed. With no `ui.remote` the owner reaches `notes.list` only.
+
 ### Hiding an app from the launcher
 
 `ui.hidden: true` asks a host to leave the app out of the surfaces that
@@ -2380,7 +2549,10 @@ host that cannot apply them MUST refuse the call:
    amendment](#the-2026-11-30-link-token-amendment-draft)) or a device
    token MUST be refused for a call across apps, including one aimed at
    the token's own app: the call is refused, not narrowed. The token
-   stays limited to its own app.
+   stays limited to its own app. The owner's session key ([Owner opening
+   from a messaging client](#owner-opening-from-a-messaging-client)) is
+   neither a link token nor a device token and has its own rule for reads
+   there (rule 10); this rule is unchanged for both.
 6. **Every control is the target's.** Once accepted, the call takes the
    path a direct call to the target takes, and every check applies to
    the target app and never to the caller: origin and bearer checks,
@@ -2590,7 +2762,9 @@ exactly `ui.tools[]` for its own app, plus what `ui.crossApp` declares
 and the target's host-side checks accept for others, never the installing
 agent's full tool surface,
 and the check happens on every call — there is no session-level or
-one-time grant that widens it.
+one-time grant that widens it. An owner opening from a messaging client
+narrows this list further to its reads and `ui.remote.open`, and never
+widens it.
 
 ### The `ui/` source-project convention
 
@@ -3434,6 +3608,17 @@ A host that continues the sessions an app opened before is unaffected. A
 host that refuses to and, in doing so, changes the session's `status` or
 deletes or rewrites its history MUST stop. The schema is unchanged.
 
+**`ui.remote` and the owner opening amendment (2026-12-27).** Purely
+additive: `ui.remote` is a new OPTIONAL key of the `ui` block, and an app
+without it stays valid and is opened read-only by the owner. The owner
+opening is an opt-in of the host and changes no existing route; the link
+tokens, the device grants and `ui.crossApp` keep their meaning. A host
+built against the earlier schema rejects an `APP.md` carrying
+`ui.remote`, since `ui` is closed. An app that depends on it declares
+`requires.agentproto`, so the refusal names the release it needs
+([Minimum release](#minimum-release-requiresagentproto)). The schema
+string `app/v1` is unchanged.
+
 **`ui.hidden` and `ui.crossApp` amendment (2026-12-24).** Purely additive:
 both are new OPTIONAL keys of the `ui` block, and a `ui` block without
 them keeps its meaning. A host built against the earlier schema rejects an
@@ -3550,6 +3735,14 @@ supersede.
   relay a server's full `resources/list`. No exposed tool can decide an
   approval (see
   [Why approval tools are refused](#why-approval-tools-are-refused)).
+
+- **The owner opening is a read path for one messaging account.** It is
+  off until the host's owner list and switch are set, and it never
+  reaches the closed set. Whoever controls that account reads what the
+  app opens until access is withdrawn, and the per-call checks cut an
+  issued key; nothing here limits what an app already stores in a browser
+  origin it shares. See [Owner opening from a messaging
+  client](#owner-opening-from-a-messaging-client) for the full model.
 
 - **The UI tools allowlist is the primary security boundary.** A UI
   surface runs arbitrary, often third-party-authored, JavaScript inside
@@ -3782,3 +3975,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | 1.2.0 | 2026-12-24 | Added optional `ui.hidden` (leave the app out of the launcher) and `ui.crossApp` (tools of other apps a screen may call, with the rules a host applies on each call). |
 | 1.3.0 | 2026-12-25 | Added optional `requires.agentproto`, the oldest agentproto release an app runs on, with what an older host refuses. |
 | 1.4.0 | 2026-12-25 | A host older than `requires.agentproto` may also refuse to resume, restart or hand off a session the app opened before; the refusal must leave the session's `id`, `status` and recorded history as they were, apart from a note of the refusal. |
+| 1.5.0 | 2026-12-27 | Added the owner opening from a messaging client: a host-owned entry page, a proof bound to one app, a short-lived session key checked on every call, reads only by default, and an optional `ui.remote` block (`open`, `close`, `page`). |

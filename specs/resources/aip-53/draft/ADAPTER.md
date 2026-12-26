@@ -165,6 +165,38 @@ implementation:
    before dispatch, naming the tool and the full allowlist. This is the
    security boundary — a client-side check is not a boundary.
 
+## Owner opening from a messaging client
+
+Optional. A host that offers it implements
+[Owner opening from a messaging client](/docs/aip-53#owner-opening-from-a-messaging-client)
+and MUST:
+
+1. Keep an owner list and a global switch, both off by default, apart from
+   the list of people allowed to answer approvals. No agent tool writes
+   either.
+2. Serve the entry page itself at `/apps/<appId>/open/<client>[/<page>]`:
+   read the proof, erase it from the address, store nothing, load no
+   client script, refuse a same-origin frame.
+3. Check the proof: authentic (Telegram: HMAC, or Ed25519 `signature`,
+   preferred), at most 300 seconds old, issued for a configured bot,
+   account in the owner list. Remember its hash and refuse it for any app
+   but the first.
+4. Hand over a single-use code (60 seconds, bound to the app) in the
+   fragment; the bridge script erases it, swaps it for a session key
+   (12 hours, one app) and keeps it in memory only.
+5. On every call re-check: owner listed, switch on, app not closed,
+   `access.remote` not `false`, app not isolated.
+6. Open a tool only if it is in this app's `ui.tools`, is a read once the
+   runner is resolved (host read list; or `exposes` `access: read`; or
+   TOOL.md risk 0, trivial, no approval) and is outside the closed set.
+   Unknown or undescribed is closed. Force the route's app id on
+   `app_data_*` and `app_state_*`; check the inner tool of an envelope.
+7. Apply `ui.remote` (`open`, `close`, `page`), show `ui.remote.open` in
+   the install and update plan, and refuse with `host_only` what can only
+   be done on the host.
+8. Rate-limit the entry and exchange routes; audit one line per opening
+   and per refusal, never a proof, code or key.
+
 ## The data plane
 
 Implement [The app data
@@ -262,6 +294,8 @@ unconditionally, digest mismatch refuses the unpack.
 - [ ] Every attachment violation names the dangling ref or orphan
 - [ ] `window.McpApp` injected before page scripts; raw envelope returned
 - [ ] Allowlist enforced server-side on every UI call
+- [ ] `ui.remote` (when present) closed: `open` within `ui.tools`, `page` plain segments only
+- [ ] Owner opening (when offered): off by default; proof checked in full and bound to its first app; code in the fragment erased by the bridge; key in memory only; every call re-checked; closed set never opened; `host_only` distinct from expired and withdrawn; audit holds no proof, code or key
 - [ ] Traversal guard rejects `../`, absolute, drive-letter, and symlink-escape paths
 - [ ] Data dir resolves by the data plan (install argument → `apps.dataDirs.<id>` → record → `apps.dataRoot`); code-dir, git-worktree and tmp locations refused; the root marker is never written by the daemon; `APP_DATA_UNAVAILABLE` / `APP_DATA_MISSING` / `APP_DATA_CONFLICT` refused before any read or write and the two marker filenames reserved from the plane; a relocation copies, verifies both manifests, and never deletes the source; uninstall keeps the data and state dirs
 - [ ] Writes are atomic (tmp + rename)

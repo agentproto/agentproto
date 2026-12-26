@@ -492,6 +492,28 @@ removes it from its `ui.tools`, and refuses any call from a screen opened
 through a link token. The report app's agent gains no tool from the
 declaration.
 
+## 7c-bis. Opening from a chat as the owner
+
+A notes app whose owner may pin a note from a messaging client, with search
+kept closed. Without `ui.remote` the owner would reach the reads of
+`ui.tools` only. See [Owner opening from a messaging
+client](../../../aip-53.mdx#owner-opening-from-a-messaging-client).
+
+```yaml
+ui:
+  path: .agentproto/ui/index.html
+  tools: [notes.list, notes.search, notes.pin]
+  remote:
+    open: [notes.pin]
+    close: [notes.search]
+    page: reports/today
+requires:
+  agentproto: '2.5.0'
+```
+
+The install plan shows `notes.pin` to the owner. A host older than this
+text rejects the block and, with `requires.agentproto`, names the release.
+
 ## 7d. An app that needs a recent host
 
 An app that uses something agentproto 2.4.0 added. See [Minimum
