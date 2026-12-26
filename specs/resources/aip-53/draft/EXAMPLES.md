@@ -755,9 +755,11 @@ attachment invariant holds in both directions. What a conforming host does:
   own `exposes` is refused at load instead.
 - **The descriptor missing from the bundle.** The loader refuses the
   manifest (`descriptor-missing`). The descriptor present but not
-  validating against `video-type.schema.json`: Studio binds nothing and
-  reports `{ "appId": "@acme/promo-video", "bound": false, "reason":
-  "descriptor-invalid", "detail": "…" }`.
+  validating against `video-type.schema.json`: Studio binds nothing, and
+  the entry of `slots[0].modules` for `@acme/promo-video` reads
+  `{ "appId": "@acme/promo-video", "bound": false, "reason":
+  "descriptor-invalid", "detail": "…" }` — that entry, inside the same
+  `app_modules` response shown above, not a second response shape.
 - **`moduleOf` naming `@acme/reel-host`, which `requires.apps` does not
   declare.** The loader refuses it: `moduleOf` sharpens a dependency, it
   never replaces one.
