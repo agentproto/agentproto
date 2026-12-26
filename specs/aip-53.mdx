@@ -2414,6 +2414,17 @@ offers this opening; a host that does not offer it ignores them.
      `access: read`, or by its TOOL.md with `risk_level` 0, `cost_class`
      `trivial` and no approval ([AIP-14](/docs/aip-14)).
 
+   When the two disagree, the stricter one wins. A tool with a TOOL.md that
+   declares an approval, a `cost_class` other than `trivial`, a non-empty
+   `mutates` or a `risk_level` above 0 is NOT a read, even if its
+   `exposes` entry says `access: read`. The loader already refuses a
+   `read` entry whose TOOL.md declares `mutates` or carries a `mutator` or
+   `write` tag ([Access classes and default
+   visibility](#access-classes-and-default-visibility)); the other three
+   conditions are not covered there, so the host checks them itself, on
+   every call. Reason: `access` decides who may see a tool, and an app may
+   have set it too wide.
+
    An app tool never becomes a read because it bears the name of a host
    read. A tool the host cannot classify, or that has no description, is
    closed. Reason: the name is the caller's claim, the resolution is the
@@ -2432,7 +2443,8 @@ offers this opening; a host that does not offer it ignores them.
 10. **`ui.crossApp` through an owner opening.** A read declared in
     `ui.crossApp` is callable if the target tool is a read the target
     exposes (rule 2 of [A screen calling another
-    app](#a-screen-calling-another-app)), is not in the closed set, is not
+    app](#a-screen-calling-another-app)), passes the stricter-wins check of
+    rule 7 for the target app, is not in the closed set, is not
     closed by the target's `ui.remote.close`, and the target app is not
     closed by the owner, isolated or `access.remote: false`. A target read
     needs no entry in the target's `ui.tools`, as in rule 3 of that

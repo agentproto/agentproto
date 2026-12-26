@@ -189,6 +189,8 @@ and MUST:
 6. Open a tool only if it is in this app's `ui.tools`, is a read once the
    runner is resolved (host read list; or `exposes` `access: read`; or
    TOOL.md risk 0, trivial, no approval) and is outside the closed set.
+   Where `access: read` and the TOOL.md disagree (approval, non-trivial
+   cost, `mutates`, `risk_level` above 0), the stricter wins.
    Unknown or undescribed is closed. Force the route's app id on
    `app_data_*` and `app_state_*`; check the inner tool of an envelope.
 7. Apply `ui.remote` (`open`, `close`, `page`), show `ui.remote.open` in
