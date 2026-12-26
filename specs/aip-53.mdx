@@ -11,7 +11,7 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.5.0
+version: 1.6.0
 updated: 2026-12-27
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-27
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.5.0 |
+| Version | 1.6.0 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -195,6 +195,8 @@ interface AppDefinition {
   version?:      string                            // default "0.1.0" when `id` is set
   description?:  string                             // becomes the APP.md body
   requires?:     AppRequires                         // host needs and app dependencies, see "Requirements"
+  moduleSlots?:  AppModuleSlot[]                     // places this app opens for other apps to fill, see "Module slots and modules"
+  moduleOf?:     AppModuleBinding[]                  // slots this app fills in other apps, see "Module slots and modules"
 
   ui?:           AppUiDefinition
   artifact?:     AppArtifactSurface
@@ -520,11 +522,12 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     `browser`, `fs` and `gpu` are booleans and `secrets` is an array of
     non-empty strings. Each `apps` entry MUST be
     a non-empty string or an object with a non-empty `id` and no key
-    besides `id`, `version`, `workflows` and `tools`; two entries MUST NOT
-    name the same `id`. `version` MUST be an exact, caret or tilde range,
-    `workflows` an array of non-empty strings, and `tools` an array of
-    MCP names (`<prefix>_<n>`, at most 64 characters). `defineApp` and the
-    loader MUST refuse a definition that violates any of these. Checks
+    besides `id`, `version`, `workflows`, `tools` and `optional`; two
+    entries MUST NOT name the same `id`. `version` MUST be an exact, caret
+    or tilde range, `workflows` an array of non-empty strings, `tools` an
+    array of MCP names (`<prefix>_<n>`, at most 64 characters), and
+    `optional`, when present, a boolean. `defineApp` and the loader MUST
+    refuse a definition that violates any of these. Checks
     that need the installed provider (every `tools` name exposed by it) or
     the host's own release belong to the host (see
     [Requirements](#requirements-requires)).
@@ -591,6 +594,46 @@ schema release. Both are carried verbatim into `APP.md` frontmatter by
     (see [Owner opening from a messaging
     client](#owner-opening-from-a-messaging-client)).
 
+19. **`moduleSlots` is closed and checked at load.** When `moduleSlots` is
+    present it MUST be an array of one or more slots, each an object with
+    no key besides `id`, `version`, `schema` and `roles`, and no two MAY
+    share an `id`. `id` MUST match `^[a-z][a-z0-9-]{1,31}$`. `version`
+    MUST be a full `major.minor.patch` release with no suffix and no
+    leading zero. `schema` MUST be a relative path of plain segments, with
+    no `..` segment, ending in `.json`, and MUST resolve to a file the
+    bundle carries. `roles` MUST be an object of one or more entries whose
+    names are non-blank, at most 64 characters and carry no surrounding
+    whitespace, each value an object with no key besides `kind`, `access`
+    and `required`, a `kind` of `tool` or `workflow`, an `access` of `read`
+    or `write` that MUST NOT be set on a `workflow` role, and a boolean
+    `required`. `defineApp` and the loader MUST refuse a definition that
+    violates any of these. Whether a module's descriptor validates against
+    the `schema`, and whether a role is filled, need the installed module:
+    the host is the authority (see [Module slots and
+    modules](#module-slots-and-modules-moduleslots-moduleof)).
+
+20. **`moduleOf` is closed and checked at load.** When `moduleOf` is
+    present it MUST be an array of one or more bindings, each an object
+    with no key besides `app`, `slot`, `version`, `descriptor` and
+    `roles`, and no two MAY name the same `(app, slot)` pair. `app` MUST
+    be a non-empty string that also appears as the `id` of one of the
+    app's own `requires.apps` entries. `slot` MUST match the `id` shape of
+    a `moduleSlots` slot. `version`, when set, MUST be an exact, caret or
+    tilde range.
+    `descriptor` MUST be a relative path of plain segments, with no `..`
+    segment, that resolves to a file the bundle carries. `roles` MUST be
+    an object of one or more entries whose names are non-blank, at most 64
+    characters and carry no surrounding whitespace, each value the `id` of
+    one of the app's own `exposes.tools` entries or one of its
+    `exposes.workflows` entries; the same entry MUST NOT fill two slots,
+    and one role MUST NOT be filled by two entries. `defineApp` and the
+    loader MUST refuse a definition that violates any of these. Whether an
+    entry's kind matches the role's `kind`, whether a `required` role is
+    filled, whether a filled role is declared, and whether the descriptor
+    validates against the slot's `schema` all need the installed host: the
+    host is the authority (see [What the host
+    checks](#what-the-host-checks)).
+
 ### Emitted layout
 
 `emit(dir)` (equivalently, a conforming host's install/write path) MUST
@@ -637,6 +680,8 @@ workflows:
 workspace: "@owner/workspace-id"   # only when `workspace` is set
 requires: ["@owner/other-app"]     # only when `requires` is set: a list of ids, or
                                    # { agentproto, browser, fs, gpu, secrets, apps }, see "Requirements"
+moduleSlots: [ … ]                 # only when `moduleSlots` is set, see "Module slots and modules"
+moduleOf: [ … ]                    # only when `moduleOf` is set, see "Module slots and modules"
 ui:                                 # only when `ui` is set
   path: .agentproto/ui/index.html
   title: "…"
@@ -1817,6 +1862,36 @@ interface AppRequirement {
   version?:   string      // exact, caret or tilde range, see below
   workflows?: string[]    // provider workflows this app may call with app_call
   tools?:     string[]    // provider tool MCP names granted to this app's agents
+  optional?:  boolean     // true: an absent provider is passed over in silence, see "Missing providers"
+}
+
+/**
+ * One place a host opens for a module to fill, see
+ * [Module slots and modules](#module-slots-and-modules-moduleslots-moduleof).
+ */
+interface AppModuleSlot {
+  id:      string                       // kebab-case, unique within moduleSlots
+  version: string                       // major.minor.patch, no suffix — the shape requires.agentproto takes
+  schema:  string                       // relative path in the bundle to a JSON Schema (the descriptor contract)
+  roles:   Record<string, AppModuleSlotRole>
+}
+
+interface AppModuleSlotRole {
+  kind:      "tool" | "workflow"
+  access?:   "read" | "write"           // tool roles only; never "approve"
+  required?: boolean                    // default false
+}
+
+/**
+ * One slot this app fills: the reverse declaration of `moduleSlots`.
+ */
+interface AppModuleBinding {
+  app:        string                    // the host app id
+  slot:       string                    // a slot id the host declares
+  version?:   string                    // range over the host's slot version: exact, caret or tilde,
+                                        // the three shapes requires.apps[].version defines
+  descriptor: string                    // relative path in the module's bundle to its descriptor file
+  roles:      Record<string, string>    // slot role name -> id of one of the module's own exposes entries
 }
 ```
 
@@ -1895,9 +1970,9 @@ knows the key.
 #### `apps` entries
 
 An entry is a bare provider id, which means the same as `{ id }`, or an
-object with `id` and any of `version`, `workflows` and `tools`. The object
-is closed: any other key is refused. Two entries of the same `apps` list
-MUST NOT name the same `id`.
+object with `id` and any of `version`, `workflows`, `tools` and
+`optional`. The object is closed: any other key is refused. Two entries
+of the same `apps` list MUST NOT name the same `id`.
 
 - `id` is the provider's APP.md `id`, matched exactly.
 - `version` is a range the provider's installed version MUST satisfy. Three
@@ -1923,6 +1998,15 @@ MUST NOT name the same `id`.
 - `tools` lists provider tools the host grants to the consumer's own
   agents, see [Granted tools](#granted-tools-requiresappstools). Omitted
   or empty, nothing is granted.
+- `optional` is a boolean, `false` by default. `true` marks the dependency
+  as one the app runs without, and changes one thing only: an absent
+  provider is passed over in silence instead of being reported (see
+  [Missing providers](#missing-providers)). A provider that is present is
+  used exactly as for a required entry, `workflows` and `tools` included,
+  whether it was installed before the consumer or after it. A provider
+  installed at a version outside `version` is a different case: nothing is
+  granted, and the entry is still reported, marked `optional: true`, so a
+  reader can tell a dependency the app needs from one it would merely use.
 
 #### Granted tools (`requires.apps[].tools`)
 
@@ -1993,13 +2077,19 @@ A host MUST apply these rules:
 Installing a consumer whose `requires.apps` names a provider that is not
 installed MUST succeed. The host MUST report every unmet entry, both in
 the install result and in its app listing, and MUST grant nothing from
-that entry until the provider is installed. The reference shape is a list
-on the installed-app record:
+that entry until the provider is installed. An entry with
+`optional: true` is the exception to the reporting, and only to that: an
+optional provider that is not installed is reported nowhere — not in the
+install result, not in the app listing — because nothing the app declared
+as needed is missing. Nothing is granted from it either, and installing
+that provider later is all it takes for its `workflows` and `tools` to
+apply. The reference shape is a list on the installed-app record:
 
 ```json
 {
   "unmetRequires": [
-    { "id": "@acme/browser-host", "reason": "not-installed" }
+    { "id": "@acme/browser-host", "reason": "not-installed" },
+    { "id": "@acme/ledger-box", "reason": "version-mismatch", "installed": "3.0.0", "optional": true }
   ]
 }
 ```
@@ -2007,8 +2097,9 @@ on the installed-app record:
 `reason` is one of `not-installed`, `version-mismatch` (the installed
 version does not satisfy `version`; the entry also carries `installed`)
 and `tool-not-exposed` (a later provider change dropped a granted name;
-the entry also carries `tools`, the names no longer exposed). The list is
-recomputed whenever a provider is installed, reinstalled or uninstalled.
+the entry also carries `tools`, the names no longer exposed). An entry
+that is optional also carries `optional: true`. The list is recomputed
+whenever a provider is installed, reinstalled or uninstalled.
 Installing the provider later makes the grant apply to sessions started
 from then on, with no action on the consumer, once rule 1 holds.
 
@@ -2023,8 +2114,10 @@ of the consumer applies rule 1.
 
 A host that binds apps to scopes MAY additionally refuse to apply a
 consumer to a scope before its providers are applied there, and MUST
-refuse when a provider's installed version does not satisfy the declared
-range (reference: `app_apply`).
+refuse when a required provider's installed version does not satisfy the
+declared range (reference: `app_apply`). An `optional` entry never blocks
+an apply or an unapply, whatever version the provider is at: a dependency
+the app runs without cannot stop the app from running.
 
 #### `app_call`
 
@@ -2042,17 +2135,339 @@ names its workflow and is checked on its own. Like a grant, `app_call`
 checks a declaration: it says what a consumer may ask of a provider, and
 does not authenticate which app is calling.
 
+Two things decide how the call returns: `wait`, a boolean that defaults to
+`true`, and the bound the host puts on how long it holds a call.
+
+- **`wait: true` is the call above.** The host holds it until the run
+  reaches a terminal status and returns the run's output together with its
+  `runId`. A run that ends `failed` or `cancelled` is reported as a failed
+  call: the wait ended because the work ended, not because the host gave
+  up on it.
+- **`wait: false` returns at once**, as soon as the run has started, with
+  the run reference `{ runId, status: "running" }`. The workflow runs on.
+- **The `runId` is the run's handle, and it is an existing one.** It is
+  the same run id `workflow_status`, `app_status` and `workflow_cancel`
+  already carry, so a caller that asked not to wait reads the run with
+  `workflow_status { runId }`, reads its output the same way and cancels
+  it with `workflow_cancel`. This amendment adds no follow-up tool and no
+  new notion of a run.
+- **A `wait: true` call is bounded.** A host MAY cap how long it holds a
+  call, by a host-wide maximum or by an input of its own. When the cap is
+  reached and the run has not finished, the call MUST return the run
+  reference `{ runId, status: "running" }` — the shape `wait: false`
+  returns — and MUST NOT fail. A caller MUST NOT lose a run that is still
+  going: what it asked for has happened, and its result is still readable
+  through `workflow_status`.
+
+A host that returns an error when its bound is reached leaves the caller's
+only handle on a run that is still running inside an error message, which
+is what this amendment removes. The reference host bounds the wait today
+and reports the run id in a timeout error; a host MUST NOT read that as
+permission to keep the error as the shape of the result.
+
 #### What the schema checks
 
 [`APP.schema.json`](https://github.com/agentproto/agentproto/tree/main/specs/resources/aip-53/draft)
 expresses both forms of `requires` with `oneOf`, the closed object and the
 closed `apps` entry, the three `version` shapes, the shape of
-`agentproto`, and the shape of an MCP name in `tools` (`<prefix>_<n>`, at
-most 64 characters). It cannot express the comparison with the host's own
+`agentproto`, the `optional` boolean, and the shape of an MCP name in
+`tools` (`<prefix>_<n>`, at most 64 characters).
+It cannot express the comparison with the host's own
 release, the checks that need the installed provider (every `tools` name exposed
 by it, every `workflows` id in its `exposes.workflows`, the version
 satisfied) or two `apps` entries with the same `id`. The host is the
 authority on those (conformance rule 13).
+
+### Module slots and modules (`moduleSlots`, `moduleOf`)
+
+`requires` says what an app needs from another app: its tools, its
+workflows. `exposes` says what an app offers. Neither says that an app is
+a *part* of another app — that one app plugs into a place the other opened
+for whatever fills it. This section adds that declaration, one on each
+side.
+
+The app that opens the place is the **host**. The app that fills it is the
+**module**. A host declares `moduleSlots`: named places, each with a
+version, a JSON Schema its filler's descriptor must satisfy, and the
+**roles** a filler has to offer. A module declares `moduleOf`: which host,
+which slot, which of its own `exposes` entries fills each role, and a
+descriptor that says how it does it.
+
+Nothing else changes. A host with no `moduleSlots`, a module with no
+`moduleOf`, and every app that uses neither keep their meaning exactly:
+nothing here is read, checked or granted unless both sides declare.
+
+#### A host opens a place (`moduleSlots`)
+
+```yaml
+moduleSlots:
+  - id: video-type
+    version: 1.0.0
+    schema: .agentproto/slots/video-type.schema.json
+    roles:
+      projects: { kind: tool, access: read, required: true }
+      project:  { kind: tool, access: read, required: true }
+      produce:  { kind: workflow, required: true }
+      revise:   { kind: workflow }
+```
+
+`moduleSlots` is OPTIONAL. When present, `defineApp` and the loader MUST
+apply the following, and MUST refuse a definition that violates any of
+them:
+
+1. It MUST be non-empty, and two slots MUST NOT share an `id`.
+2. `id` MUST match `^[a-z][a-z0-9-]{1,31}$`.
+3. `version` MUST be a full `major.minor.patch` release with no suffix and
+   no leading zero — the shape `requires.agentproto` takes. It is the
+   slot's own contract version, not the app's: a module compares a range
+   against it, so a host MAY raise it without changing the app's
+   `version`, and MUST raise it when a role changes meaning.
+4. `schema` MUST be a relative path of plain segments, with no `..`
+   segment, ending in `.json`, and MUST resolve to a file the bundle
+   carries — the same kind of existence check `exposes.tools` applies to a
+   bundled TOOL.md. It is the contract for the descriptor a module binds
+   with.
+5. `roles` MUST be non-empty. A role name is a non-blank string of at most
+   64 characters with no surrounding whitespace.
+6. Each role MUST be an object with no key besides `kind`, `access` and
+   `required`, a `kind` of `tool` or `workflow`, and a `required` boolean.
+   `access` MUST NOT be set on a `workflow` role, and MUST be `read` or
+   `write` — never `approve`. A role is a call path a host page or a host
+   agent uses, and an approval is never delegated to a slot.
+7. A slot declares only what a module must provide. It MUST NOT name an
+   app: a slot names a contract, so any app that satisfies it can fill it,
+   and which module fills it is the module's declaration and the host's
+   check, never the slot's.
+
+#### A module fills it (`moduleOf`)
+
+```yaml
+moduleOf:
+  - app: "@acme/studio"
+    slot: video-type
+    version: "^1"
+    descriptor: .agentproto/video-type.yaml
+    roles:
+      projects: promo.projects
+      project:  promo.project
+      produce:  produce
+```
+
+`moduleOf` is OPTIONAL. When present, `defineApp` and the loader MUST
+apply the following, and MUST refuse a definition that violates any of
+them:
+
+1. It MUST be non-empty, and two bindings MUST NOT name the same
+   `(app, slot)` pair.
+2. `app` MUST also appear in the app's own `requires.apps`. `moduleOf`
+   sharpens a dependency and never replaces one: the module still needs
+   the host's tools and workflows through `requires.apps`, and a binding
+   whose `app` is not declared there names a host the module can neither
+   be called by nor call.
+3. `slot` MUST match the `id` shape the `moduleSlots` rule 2 gives: a slot
+   id has one spelling wherever it is written. Which slots a given host
+   actually declares is the host's check, since the host is a separate
+   bundle.
+4. `version`, when set, MUST be an exact, caret or tilde range — the three
+   shapes `requires.apps[].version` defines, and no other. It is compared
+   against the **slot's** `version`, never against the host app's own
+   `version`: what the module is compatible with is the slot's contract.
+   Omitted accepts any slot version.
+5. `descriptor` MUST be a relative path of plain segments with no `..`
+   segment, and MUST resolve to a file the bundle carries; the loader MUST
+   refuse the manifest when it is missing. Whether the file satisfies the
+   host's slot `schema` is the host's check, because the schema lives in
+   the host's bundle.
+6. Each `roles` value MUST be the `id` of one of the module's own
+   `exposes.tools` entries or one of its `exposes.workflows` entries. The
+   loader alone can check that. Whether the entry's kind matches the slot
+   role's `kind`, whether a `required` role is left unfilled, and whether
+   a filled role is one the slot declares all need the installed host:
+   they belong to the host.
+7. `roles` MUST be non-empty. A binding that fills no role binds nothing:
+   the host would have no call path to it, so it would be a dependency
+   declared twice and a slot claimed for nothing.
+8. The same entry MUST NOT fill two slots, and one role MUST NOT be filled
+   by two entries.
+
+Rules 1 and 8 are about one module. They do not tie a slot to one filler:
+a host MAY have two modules bound to the same slot, each with its own
+`roles`, each bound or refused on its own checks. The host lists both, and
+a call names the module it means, so neither is ambiguous.
+
+#### What the host checks
+
+A host MUST apply all of the following to a binding: when it installs or
+reloads the module, when the host is installed, reinstalled or
+uninstalled, and again on every call. Each failure has a reason, from the
+vocabulary [`app_modules`](#reading-a-hosts-modules-app_modules) reports.
+
+1. **The pair is real.** The host app named by `app` is installed and
+   declares a slot with the binding's `slot` id, and the slot's `version`
+   satisfies the binding's `version` when one is set. Otherwise
+   `not-installed`, `slot-unknown` or `version-mismatch`.
+2. **The descriptor validates.** The module's `descriptor` exists and
+   validates against the slot's `schema`. Otherwise `descriptor-missing`
+   or `descriptor-invalid`. A host MUST NOT bind a descriptor it could not
+   validate: the descriptor is the module's own data, and the schema is
+   the host's condition on it.
+3. **Required roles are filled.** Every role the slot marks
+   `required: true` is filled by the module. Otherwise `role-missing`.
+4. **Filled roles are declared.** Every role the module fills is declared
+   by the slot. An undeclared role is a refusal, not a warning:
+   `role-undeclared`.
+5. **The kind matches.** A `tool` role is filled by an `exposes.tools`
+   entry, a `workflow` role by an `exposes.workflows` entry, and the entry
+   is still one the installed module offers. Otherwise
+   `role-kind-mismatch` or `role-not-offered`.
+6. **The access is no wider.** A role filled by a tool carries an `access`
+   no wider than the slot role's `access`: a `read` role needs a `read`
+   tool, a `write` role needs a `read` or a `write` tool. Otherwise
+   `role-access-wider`. An `access: approve` tool MUST NEVER fill a role,
+   and a slot MUST NOT declare one.
+7. **A failed module never blocks the host.** A module that is absent,
+   incompatible, fails validation or is uninstalled MUST NOT stop the host
+   from loading, running or serving. The host reports the slot entry as
+   unavailable with its reason, binds nothing, and keeps everything else.
+   Uninstalling a module changes nothing on the host, and removes nothing
+   of the module's own data on disk.
+
+A binding that holds on all seven is **bound**: from then on the host can
+reach the entry the module named for each role, and nothing else.
+
+#### The agreement is mutual
+
+The agreement is the point. The host can never reach an id the module did
+not name for that role, and a module can never make the host call
+something the slot did not declare. Neither side widens the other's
+declaration: the host fixes the roles and their access ceiling, the module
+fixes which of its own entries answers each one, and a role either exists
+on both sides or does not exist at all.
+
+That is also why the two declarations are not one. A host that could name
+a filler would have to be reissued to accept a second one, and a module
+that could claim any role could make the host call whatever it liked.
+
+#### Schema note
+
+`APP.schema.json` expresses both declarations as closed objects: the slot
+array with its `id` shape, its `version` shape, the `.json` relative path
+of `schema` and the closed role objects with `kind`, `access` and
+`required` (a `workflow` role carrying no `access`, and `access` never
+`approve`); the binding array with its `id` shapes, the three `version`
+range shapes, the relative `descriptor` path and a `roles` map of
+non-blank strings. It cannot express two slots sharing an `id`, two
+bindings naming the same `(app, slot)` pair, a `schema` or `descriptor`
+resolving to no bundled file, `app` also being declared in `requires.apps`,
+a `roles` value naming one of the module's own entries, or any of the
+seven host checks. The loader and the host are the authority on those
+(conformance rules 19 and 20).
+
+### Reading a host's modules (`app_modules`)
+
+A host MUST be able to report, for one app, every slot it declares and,
+for each, which modules fill it and why one does not. The reference shape
+is one read-only host tool:
+
+```
+app_modules({ appId }) →
+  { appId,
+    slots: [ { id, version,
+               modules: [ { appId, bound: true,
+                            reason?: "not-installed" | "version-mismatch" | "slot-unknown"
+                                   | "descriptor-missing" | "descriptor-invalid"
+                                   | "role-missing" | "role-undeclared"
+                                   | "role-kind-mismatch" | "role-access-wider" | "role-not-offered",
+                            detail?: string } ] } ] }
+```
+
+- **`appId` names either side of the agreement.** Read on a host, `slots`
+  is what that app declares, and each `modules` list is what the host can
+  call through it. Read on a module, `slots` holds one entry per binding
+  the module declares and `modules` one entry — the module itself — so the
+  answer says whether its own bindings bound.
+- **`bound: true`** means every check of [What the host
+  checks](#what-the-host-checks) holds and a role call will reach the
+  entry the module named. `bound: false` carries a `reason` and a `detail`
+  sentence naming the role, the entry, the slot or the version at fault. A
+  refusal MUST name what failed: `bound: false` alone is not enough
+  diagnostic detail.
+- **It lists what the host can actually call, never what a manifest
+  claims.** A module that is installed but whose binding is refused
+  appears with its reason. A module that is not installed does not appear
+  on the host at all: there is nothing to call, and the slot reads as
+  empty rather than as broken.
+- **It is read-only.** It binds nothing, installs nothing and repairs
+  nothing. The list is recomputed when a module or the host is installed,
+  reinstalled, reloaded or uninstalled.
+
+`reason` mirrors the wording of an `unmetRequires` entry:
+
+| `reason` | Meaning |
+|---|---|
+| `not-installed` | The app on the other side of the binding is not installed. Read on a module, that is its host: the module declares the binding, nothing is there to bind to. |
+| `version-mismatch` | The slot's `version` does not satisfy the binding's `version`. |
+| `slot-unknown` | The binding names a slot the host does not declare. |
+| `descriptor-missing` | The module's bundle carries no file at `descriptor`. |
+| `descriptor-invalid` | The descriptor does not validate against the slot's `schema`. |
+| `role-missing` | A role the slot marks `required: true` is not filled. |
+| `role-undeclared` | The module fills a role the slot does not declare. |
+| `role-kind-mismatch` | A filled role's kind and the entry filling it disagree. |
+| `role-access-wider` | The tool filling a role carries a wider `access` than the role allows. |
+| `role-not-offered` | An id a `roles` value names is not, or is no longer, one of the module's own `exposes` entries. |
+
+### Calling a module through a role
+
+A bound role is a call path, and it has two callers: the host's own
+agents, and the host's page.
+
+```
+app_module_call({ appId, slot, role, input })    // a host agent, through the host
+callModuleRole(slot, role, args)                 // the host's page, a bridge operation
+```
+
+`appId` names the module; the host is the caller's own app. A host MUST
+apply all of the following, and MUST refuse a call that fails any of them:
+
+1. **Resolve, then refuse.** Every check of [What the host
+   checks](#what-the-host-checks) runs again on the call, against the
+   installed module and the installed host. A binding that held at install
+   and no longer does — the module updated, the host reinstalled, the
+   descriptor gone — refuses the call with the reason
+   [`app_modules`](#reading-a-hosts-modules-app_modules) gives it.
+2. **The call reaches one entry.** Only the entry the module named for
+   that role is reachable. `app_module_call` takes a role, never a tool or
+   a workflow id; a role the slot does not declare, or the module does not
+   fill, is refused. Nothing in a call widens the binding.
+3. **Then it is a normal call.** The target runs with its own `access`
+   class, its approvals, its deny and allow lists and every other control
+   the host applies to a call to that app. A `write` entry reached through
+   a role writes, with the checks a `write` entry always gets; an
+   `approve` entry never fills a role at all, so no call reaches one.
+4. **Scoped to the caller's own app.** `app_module_call` reaches only
+   apps bound to the caller's own app. A host cannot call a role of a
+   module bound to another app, and a caller that only claims to be a host
+   reaches nothing.
+5. **The page path is not `ui.crossApp`.** `callModuleRole` is resolved
+   and evaluated by the host, and it does not weaken the cross-app rules:
+   `ui.crossApp` stays the way one page names another app's tools by id. A
+   role call reaches only the entries the module named for that role —
+   never a tool id, never a workflow id, never a role the host did not
+   declare.
+6. **A `write` entry from a page is reachable only if the module opened
+   it.** When the entry filling the role is `access: write` and the caller
+   is a page, the module MUST also list that entry in its own `ui.tools`,
+   exactly as [A screen calling another
+   app](#a-screen-calling-another-app) requires on the way across apps. A
+   page MUST NOT reach a `write` entry its author never opened to a page.
+7. **A role call grants nothing to anybody else.** It adds no item to
+   `ui.tools`, grants no tool to the host's agents beyond that one call,
+   and never turns into a `requires.apps` grant. The host's agents reach a
+   module's roles through `app_module_call` or not at all.
+
+A role call is a far narrower thing than a grant: the host's author names
+the roles, the module's author names the entries, and neither side can add
+one without a new manifest on both sides.
 
 ### Session boundaries (`boundaries`)
 
@@ -3562,7 +3977,65 @@ discussion in Security considerations). Letting it complete a pairing or
 read a token would hand a compromised page the credentials setup exists
 to protect.
 
+**Why a declaration on each side instead of one?** `requires` is the
+consumer's view — what an app needs — and `exposes` is what an app offers.
+A slot is neither: it is a host saying "here is a place, and I do not know
+or care who fills it", which no single-sided declaration can express. If
+the host named its filler, the host's manifest would have to be reissued
+to accept a second one, and a host could not ship a place for a module its
+author had never heard of. If the module alone could claim a slot, a host
+would be made to call entries its author never chose. Two declarations,
+one each, is the smallest shape that keeps both authors in charge of their
+own side.
+
+**Why is the agreement checked on both sides and on every call?** A role
+is a call path into another app, and the two manifests are written by
+different authors, shipped separately and updated on different days. The
+host's half says which roles exist and how wide each may be; the module's
+half says which of its entries answers each role. Neither half can be
+trusted to describe the other, so the pair is checked where both are
+visible: at install, at reload, when either side is reinstalled, and again
+on every call. That is also why an undeclared role is a refusal and not a
+warning: a warning on a call path is a call path.
+
+**Why does a failed module never block the host?** A slot is a place, not
+a dependency. A host with an empty slot is a working app with a missing
+feature; a host that refused to load because a module was absent,
+incompatible or half-configured would be an app its user could not open to
+fix. The reason is reported instead, so the operator sees what is missing
+without losing what works. The same reasoning as an unmet `requires.apps`
+entry, applied to the reverse direction.
+
+**Why can `app_call` return before the workflow ends?** `app_call` is a
+consumer asking a provider to do something, and the work can outlast any
+sensible connection. Holding the caller for the whole run makes its cost
+proportional to the provider's, and when the host's bound is reached the
+caller gets an error for work that did happen and is still running — the
+one outcome a caller cannot act on. Returning the run id instead keeps the
+call as cheap as starting the work, and costs nothing new: the run id is
+the one `workflow_status`, `app_status` and `workflow_cancel` already
+carry.
+
 ## Backward compatibility
+
+**Module slots and modules amendment (2026-12-27).** Additive, in three
+parts. `moduleSlots` and `moduleOf` are new OPTIONAL frontmatter fields,
+and an app that declares neither keeps its meaning exactly: nothing is
+read, checked or granted unless a host and a module both declare. A host
+built against the earlier schema rejects an `APP.md` carrying either,
+since the manifest is closed, the intended fail-safe: a module that
+depends on a role call must not be installed by a host that would never
+bind it. `app_call` gains an OPTIONAL `wait` that defaults to `true`,
+which is the call as it was, so a caller that never sets it sees no
+change; a host that already bounds the wait MUST return the run reference
+instead of an error when the bound is reached, which turns a run the
+caller had lost into a run it can read. `requires.apps[].optional` is
+an OPTIONAL boolean that defaults to `false`, which is a required entry;
+an app that never sets it is unaffected, and a host built against the
+earlier schema rejects the key rather than ignoring it — the intended
+fail-safe, since a dependency an app declared as optional must not be
+enforced as required and reported as broken. The schema string `app/v1`
+is unchanged.
 
 **Imported tool access amendment (2026-12-02).** Not purely additive: an
 `imported:` entry of `exposes.tools` MAY now declare `access: write` or
@@ -3882,6 +4355,20 @@ supersede.
   a host MUST NOT accept an app id a caller supplies about itself as the
   basis of a grant.
 
+- **A slot role is a call path into another app, opened from both ends.**
+  It is narrower than a grant — one entry per role, an `access` ceiling the
+  host sets, `approve` never allowed — but it is still a way into a module
+  the host's author did not write. What bounds it: the module's author has
+  to name the entry, the host's author has to declare the role and its
+  access, the descriptor is validated against the host's own schema before
+  anything binds, a role call from a page still needs the module to have
+  opened a `write` entry to a page, and neither a page nor an agent can
+  reach an entry the module did not name. A host SHOULD show, before
+  installing a module, which roles it fills. Refusals name the role, the
+  entry, the slot or the version at fault and never the descriptor's
+  contents: a descriptor is third-party data the host validated, not
+  something it echoes.
+
 - **The hidden host repo hides its working tree, not its history.**
   Because `.git` is readable for every app installed inside a repo (see
   [Session boundaries](#session-boundaries-boundaries)), a session can
@@ -3954,6 +4441,24 @@ metadata (the app's name and icons) and carries no secret.
    *before* install, from the entry alone. Today it is visible only after
    `APP.md` is read.
 
+7. **A slot role filled by an agent.** A `moduleSlots` role has a `kind`
+   of `tool` or `workflow`, and a host's page and agents reach it through
+   one entry. Whether a role should also be fillable by an agent of the
+   module (`exposes.agents`, an [AIP-42](/docs/aip-42) session the host
+   starts on demand) is open until an app needs one: it would be the first
+   call path in this AIP that starts a session rather than invoking a
+   tool or a workflow.
+
+8. **A slot that must be filled.** A host declares slots and keeps
+   loading, running and serving when one is empty; `required` marks a role
+   inside a slot, not the slot itself. Whether a host should be able to
+   declare a slot that MUST be filled for the app to count as ready —
+   turning an empty slot into an install-time refusal, or letting a
+   catalog entry depend on a module — is open. It would need a rule for
+   what happens to an installed host whose module is then uninstalled,
+   which is why rule 7 of [What the host
+   checks](#what-the-host-checks) says the opposite today.
+
 ## Reference Implementation
 
 The reference implementation is [`@agentproto/app`](https://github.com/agentproto/ts/tree/main/packages/app) in the `agentproto/ts` monorepo. It is published on npm and is part of the dependency tree of the reference runtime (`@agentproto/runtime`) or CLI.
@@ -3988,3 +4493,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | 1.3.0 | 2026-12-25 | Added optional `requires.agentproto`, the oldest agentproto release an app runs on, with what an older host refuses. |
 | 1.4.0 | 2026-12-25 | A host older than `requires.agentproto` may also refuse to resume, restart or hand off a session the app opened before; the refusal must leave the session's `id`, `status` and recorded history as they were, apart from a note of the refusal. |
 | 1.5.0 | 2026-12-27 | Added the owner opening from a messaging client: a host-owned entry page, a proof bound to one app, a short-lived session key checked on every call, reads only by default, and an optional `ui.remote` block (`open`, `close`, `page`). |
+| 1.6.0 | 2026-12-27 | Added optional `moduleSlots` (a host opening a slot a module fills) and `moduleOf` (an app filling one), the `app_modules` read tool, role calls, and `app_call` without waiting; documented `requires.apps[].optional`. |

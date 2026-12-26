@@ -626,3 +626,149 @@ Each of these edits makes the install fail while Webpilot is installed:
 Writing `requires: ['@acme/browser-host']` instead declares the dependency
 only: the install reports a missing Webpilot the same way, and grants
 nothing even when Webpilot is installed.
+
+## 9. A host that opens a slot
+
+An app that edits video, with one place for another app's video types to
+plug into. The slot names what a filler must be able to answer, and no
+app: which module fills it is the module's declaration and the host's
+check. See [Module slots and
+modules](../../../aip-53.mdx#module-slots-and-modules-moduleslots-moduleof).
+
+```md
+---
+schema: app/v1
+id: '@acme/studio'
+name: Studio
+version: 1.4.0
+agents:
+  - id: '@acme/studio-director'
+    path: .agentproto/agents/studio-director/AGENT.md
+moduleSlots:
+  - id: video-type
+    version: 1.0.0
+    schema: .agentproto/slots/video-type.schema.json
+    roles:
+      projects: { kind: tool, access: read, required: true }
+      project:  { kind: tool, access: read, required: true }
+      produce:  { kind: workflow, required: true }
+      revise:   { kind: workflow }
+ui:
+  path: .agentproto/ui/index.html
+  title: Studio
+  tools: [app_modules, app_data_read, app_data_write]
+---
+```
+
+- The slot's `version` is the slot's own contract version, not the app's
+  `version`: a module compares a range against `1.0.0`, so the host can
+  ship 1.5.0 of itself without breaking a module that asks for `^1`.
+- `schema` is the host's condition on the filler: a `.json` JSON Schema in
+  the host's bundle, resolved at install. A host MUST NOT bind a
+  descriptor it cannot validate against it.
+- The three roles marked `required: true` are what a module must answer
+  for the binding to hold. `revise` is optional: a module that has nothing
+  to revise leaves it out and still binds.
+- `access: read` is a ceiling, not a label. A module may fill `projects`
+  and `project` with a `read` tool only; a `write` tool is refused with
+  `role-access-wider`. No role anywhere may carry `access: approve`.
+- With nothing installed, the app runs, serves its page and reports the
+  slot as empty. `app_modules({ appId: '@acme/studio' })` answers
+  `{ appId: '@acme/studio', slots: [{ id: 'video-type', version: '1.0.0', modules: [] }] }`.
+
+## 10. A module that fills it
+
+A second app, from another author, that fills the slot of example 9. It
+declares the dependency the slot sharpens, its own callable surface, and
+the entries it offers for each role:
+
+```md
+---
+schema: app/v1
+id: '@acme/promo-video'
+name: Promo video types
+version: 1.0.3
+agents:
+  - id: '@acme/promo-writer'
+    path: .agentproto/agents/promo-writer/AGENT.md
+workflows:
+  - id: produce
+    path: .agentproto/workflows/produce/WORKFLOW.md
+requires:
+  apps:
+    - id: '@acme/studio'
+      version: '^1'
+exposes:
+  prefix: promo
+  workflows: [produce]
+  tools:
+    - id: promo.projects
+      access: read
+      description: List the projects the host slot exposes to this app.
+    - id: promo.project
+      access: read
+      description: Read one project record of the host slot.
+moduleOf:
+  - app: '@acme/studio'
+    slot: video-type
+    version: '^1'
+    descriptor: .agentproto/video-type.yaml
+    roles:
+      projects: promo.projects
+      project:  promo.project
+      produce:  produce
+ui:
+  path: .agentproto/ui/index.html
+  hidden: true
+  tools: [app_data_read, app_data_write]
+---
+```
+
+`promo-writer`'s AGENT.md carries `workflows: [{ ref: produce }]`, so the
+attachment invariant holds in both directions. What a conforming host does:
+
+- **Studio installed at 1.4.0, promo video at 1.0.3.** The slot's version
+  is `1.0.0`, `^1` is satisfied, the descriptor validates against
+  `video-type.schema.json`, the three required roles are filled and every
+  filled role is declared. The binding holds:
+  `app_modules({ appId: '@acme/studio' })` reports
+
+  ```json
+  {
+    "appId": "@acme/studio",
+    "slots": [
+      {
+        "id": "video-type",
+        "version": "1.0.0",
+        "modules": [{ "appId": "@acme/promo-video", "bound": true }]
+      }
+    ]
+  }
+  ```
+
+  Studio's own agents reach `promo.projects`, `promo.project` and the
+  `produce` workflow through `app_module_call`, one role at a time, and
+  Studio's page reaches them through `callModuleRole`. Both are checked
+  again on every call.
+- **`revise` left unfilled.** Allowed, because the slot does not mark it
+  `required: true`. Filling it with an entry that is not in the module's
+  own `exposes` is refused at load instead.
+- **The descriptor missing from the bundle.** The loader refuses the
+  manifest (`descriptor-missing`). The descriptor present but not
+  validating against `video-type.schema.json`: Studio binds nothing and
+  reports `{ "appId": "@acme/promo-video", "bound": false, "reason":
+  "descriptor-invalid", "detail": "…" }`.
+- **`moduleOf` naming `@acme/reel-host`, which `requires.apps` does not
+  declare.** The loader refuses it: `moduleOf` sharpens a dependency, it
+  never replaces one.
+- **A second binding to the same `(app, slot)` pair.** The loader refuses
+  it. One module MAY fill the same slot in two different hosts.
+- **`produce` filled with `promo.projects`.** Studio refuses the binding
+  with `role-kind-mismatch`: a `workflow` role needs an
+  `exposes.workflows` entry, not a tool.
+- **A second module filling the same slot.** Allowed: no rule ties a slot
+  to one filler, and `app_modules` lists both, each with its own `bound`.
+  A call names the module it means, so neither is ambiguous.
+- **Studio uninstalled.** Nothing on the module's side breaks: it keeps
+  loading and its own data stays where it was. Its own page keeps working
+  from its own `ui.tools`.
