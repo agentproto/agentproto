@@ -740,11 +740,21 @@ attachment invariant holds in both directions. What a conforming host does:
       {
         "id": "video-type",
         "version": "1.0.0",
-        "modules": [{ "appId": "@acme/promo-video", "bound": true }]
+        "modules": [
+          {
+            "appId": "@acme/promo-video",
+            "bound": true,
+            "descriptor": { "id": "promo", "name": "Promo" }
+          }
+        ]
       }
     ]
   }
   ```
+
+  The `descriptor` there is the file Studio validated, reported as parsed:
+  two of its fields are shown, the rest is whatever
+  `video-type.schema.json` declares — the place's shape, not this AIP's.
 
   Studio's own agents reach `promo.projects`, `promo.project` and the
   `produce` workflow through `app_module_call`, one role at a time, and
