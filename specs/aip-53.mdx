@@ -2435,17 +2435,23 @@ app_modules({ appId }) →
   sentence naming the role, the entry, the slot or the version at fault. A
   refusal MUST name what failed: `bound: false` alone is not enough
   diagnostic detail.
-- **`descriptor` is the fiche the host validated.** When a binding is
-  bound, the entry MAY carry the module's descriptor — the file its
-  `moduleOf[].descriptor` names — as the object the host validated against
-  the slot's `schema`. It is what an interface needs to offer the slot at
-  all: the name of the type, its formats, whatever the schema declares. A
-  host MUST report it only when the binding is bound, and MUST NOT report
-  it for a refused one: nothing was validated, and `reason` says why. Read
-  on a module, it is present only when the host is installed and the
-  binding bound, because a host that is not there validated nothing. A
-  host that does not keep the parsed descriptor MAY omit the field; a
-  caller MUST then fall back to `appId`.
+- **`descriptor` is the parsed descriptor the host validated.** When a
+  binding is bound, the entry MAY carry the module's descriptor — the file
+  its `moduleOf[].descriptor` names — as a JSON-compatible object: the
+  descriptor as parsed, not re-read from the file, and with no schema
+  default applied, so a field the file does not carry is absent here too;
+  a YAML value with no JSON equivalent appears as the host's parser
+  produced it, and that mapping is not part of this contract. It is what an
+  interface needs to offer the slot at all: the name of the type, its
+  formats, whatever the schema declares. A host MUST NOT report it for a
+  refused binding: nothing was validated, and `reason` says why. Read on a
+  module, it is omitted unless the host is installed and the binding bound,
+  because a host that is not there validated nothing. A host that does not
+  keep the parsed descriptor MAY omit it even for a bound one; a caller
+  MUST then fall back to `appId`. The descriptor is third-party data: a
+  page MUST treat it as data and never as markup, as
+  [Security considerations](#security-considerations) says of a descriptor
+  in general.
 - **It lists what the host can actually call, never what a manifest
   claims.** A module that is installed but whose binding is refused
   appears with its reason. A module that is not installed does not appear
@@ -4117,6 +4123,13 @@ fail-safe, since a dependency an app declared as optional must not be
 enforced as required and reported as broken. The schema string `app/v1`
 is unchanged.
 
+**`descriptor` in `app_modules` (2026-12-27, 1.6.1).** One OPTIONAL field
+in a tool result, so no manifest moves and `APP.schema.json` is untouched.
+A caller that ignores it reads the report as it was; a host that omits it
+leaves every other field exactly as before. Nothing here is a closed
+shape: this AIP puts no closed form on a tool result, so a reader strict
+about manifests stays strict about manifests and unaffected here.
+
 **Imported tool access amendment (2026-12-02).** Not purely additive: an
 `imported:` entry of `exposes.tools` MAY now declare `access: write` or
 `approve`, where the loader previously refused anything but `read`, and
@@ -4447,7 +4460,10 @@ supersede.
   installing a module, which roles it fills. Refusals name the role, the
   entry, the slot or the version at fault and never the descriptor's
   contents: a descriptor is third-party data the host validated, not
-  something it echoes.
+  something it echoes. A bound entry of `app_modules` does report that
+  descriptor; that is the same rule, not an exception to it — the data the
+  host validated is handed to the host's own interface, which MUST render
+  it as data and never as markup.
 
 - **The hidden host repo hides its working tree, not its history.**
   Because `.git` is readable for every app installed inside a repo (see
