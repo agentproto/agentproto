@@ -11,7 +11,7 @@ resources: ./resources/aip-53/draft
 ref-impl: https://github.com/agentproto/ts/tree/main/packages/app
 layer: surfaces
 package: "@agentproto/app"
-version: 1.6.0
+version: 1.6.1
 updated: 2026-12-27
 ---
 
@@ -20,7 +20,7 @@ updated: 2026-12-27
 | AIP | 53 |
 | Title | APP (app/v1): agent app bundle + UI surface |
 | Status | Stable |
-| Version | 1.6.0 |
+| Version | 1.6.1 |
 | Type | Schema |
 | Domain | apps.sh |
 | Requires | [AIP-14](/docs/aip-14) (TOOL), [AIP-15](/docs/aip-15) (WORKFLOW), [AIP-34](/docs/aip-34) (WORKSPACE), [AIP-42](/docs/aip-42) (AGENT), [AIP-73](/docs/aip-73) (TUNNEL, for exposed services) |
@@ -2411,6 +2411,7 @@ app_modules({ appId }) →
   { appId,
     slots: [ { id, version,
                modules: [ { appId, bound: true | false,
+                            descriptor?: object,
                             reason?: "not-installed" | "version-mismatch" | "slot-unknown"
                                    | "descriptor-missing" | "descriptor-invalid"
                                    | "role-missing" | "role-undeclared"
@@ -2434,6 +2435,17 @@ app_modules({ appId }) →
   sentence naming the role, the entry, the slot or the version at fault. A
   refusal MUST name what failed: `bound: false` alone is not enough
   diagnostic detail.
+- **`descriptor` is the fiche the host validated.** When a binding is
+  bound, the entry MAY carry the module's descriptor — the file its
+  `moduleOf[].descriptor` names — as the object the host validated against
+  the slot's `schema`. It is what an interface needs to offer the slot at
+  all: the name of the type, its formats, whatever the schema declares. A
+  host MUST report it only when the binding is bound, and MUST NOT report
+  it for a refused one: nothing was validated, and `reason` says why. Read
+  on a module, it is present only when the host is installed and the
+  binding bound, because a host that is not there validated nothing. A
+  host that does not keep the parsed descriptor MAY omit the field; a
+  caller MUST then fall back to `appId`.
 - **It lists what the host can actually call, never what a manifest
   claims.** A module that is installed but whose binding is refused
   appears with its reason. A module that is not installed does not appear
@@ -4562,3 +4574,4 @@ The reference implementation is [`@agentproto/app`](https://github.com/agentprot
 | 1.4.0 | 2026-12-25 | A host older than `requires.agentproto` may also refuse to resume, restart or hand off a session the app opened before; the refusal must leave the session's `id`, `status` and recorded history as they were, apart from a note of the refusal. |
 | 1.5.0 | 2026-12-27 | Added the owner opening from a messaging client: a host-owned entry page, a proof bound to one app, a short-lived session key checked on every call, reads only by default, and an optional `ui.remote` block (`open`, `close`, `page`). |
 | 1.6.0 | 2026-12-27 | Added optional `moduleSlots` (a host opening a slot a module fills) and `moduleOf` (an app filling one), the `app_modules` read tool, role calls, and `app_call` without waiting; documented `requires.apps[].optional`. |
+| 1.6.1 | 2026-12-27 | `app_modules` may report the descriptor it validated for a bound module, so a host interface can name the type it offers instead of only its app id. |
