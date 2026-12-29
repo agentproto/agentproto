@@ -63,7 +63,7 @@ conversions:
   - id: points-to-credits
     from: APP_POINTS
     to: APP_CREDITS
-    rate: { kind: fixed, ratio: 1 }
+    rate: { kind: fixed, ratio: "1" }
     mint: { partition: "APP_CREDITS:grant" }
     enabled: false
 
