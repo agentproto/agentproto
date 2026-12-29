@@ -820,11 +820,14 @@ An agent SHOULD ask a person before it uses a record whose `autonomy` is
   behind, and, for a provider, `accountSeen` as T10 defines it. Text found on
   the page is supporting evidence at most, because the page controls it.
 - A host MUST refuse a proposal that carries a field only a host writes. It
-  completes the rest with `state: "proposed"`, `recordedBy.how: "proposed"`
-  and, when absent, `autonomy: "approval"`, and MUST refuse it if the result
-  does not validate against `$defs/account`. A schema cannot recognise every
-  secret in free text, so C18 also binds the agent that writes `notes` or
-  `challenge.hint`.
+  completes the rest: `state: "proposed"`, `recordedBy` with the current time
+  and `how: "proposed"`, and, when absent, `autonomy: "approval"` and a
+  generated `id`. A new record gets `session: "unknown"`, `source: "native"`
+  and an empty `grantIds`; one that replaces a `proposed` record keeps the
+  values that record had. The host MUST refuse the proposal if the completed
+  record does not validate against `$defs/account`.
+- A schema cannot recognise every secret in free text, so C18 also binds the
+  agent that writes `notes` or `challenge.hint`.
 - A host MUST NOT copy page content into a record. It may store the result of
   a comparison ("the expected address is shown": yes or no).
 - Once the host has moved a record out of `proposed`, a proposal may change
