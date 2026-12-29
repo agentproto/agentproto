@@ -1,6 +1,6 @@
 ---
 title: "AIP-63: BROWSER (browser/v1): browser provider manifest, instance lifecycle, profile consent"
-description: A profile over AIP-30 DRIVER for browsers that agents drive. A browser manifest is ordinary AIP-30 frontmatter of any kind plus a `browser:` block declaring location, capabilities, profile modes, lifecycle and sinks. Fixes the tool contracts with a capability gate, an instance lifecycle with supervision, a consent model (per-domain grants, append-only ledger, revoke) for seeding a browser with a user's logged-in state, and the `browser.recording/v1` artifact that makes what an agent did in a browser replayable, and site recipes.
+description: A profile over AIP-30 DRIVER for browsers that agents drive. A browser manifest is ordinary AIP-30 frontmatter of any kind plus a `browser:` block declaring location, capabilities, profile modes, lifecycle and sinks. Fixes the tool contracts with a capability gate, an instance lifecycle with supervision, a consent model (per-domain grants, append-only ledger, revoke) for seeding a browser with a user's logged-in state, and the `browser.recording/v1` artifact that makes what an agent did in a browser replayable, site recipes, and a bounded sign-in through an identity provider with records that hold no secret.
 aip: 63
 status: Stable
 type: Schema
@@ -12,8 +12,8 @@ resources: ./resources/aip-63/draft
 discussions-to: https://github.com/agentproto/agentproto/discussions/63
 layer: drivers
 package: "@agentproto/driver-browser"
-version: 1.0.0
-updated: 2026-12-11
+version: 1.1.0
+updated: 2026-12-29
 ---
 
 | Field | Value |
@@ -21,7 +21,7 @@ updated: 2026-12-11
 | AIP | 63 (provisional, editors assign the final number) |
 | Title | BROWSER (browser/v1): browser provider manifest, instance lifecycle, profile consent |
 | Status | Stable |
-| Version | 1.0.0 |
+| Version | 1.1.0 |
 | Type | Schema |
 | Domain | drivers.sh |
 | Requires | [AIP-1](/docs/aip-1), [AIP-2](/docs/aip-2), [AIP-7](/docs/aip-7) (GOVERNANCE), [AIP-14](/docs/aip-14) (TOOL), [AIP-17](/docs/aip-17) (RUNNER), [AIP-19](/docs/aip-19) (SECRETS), [AIP-30](/docs/aip-30) (DRIVER), [AIP-59](/docs/aip-59) (pairing) |
@@ -82,6 +82,13 @@ Firefox variant behind REST, Playwright-managed Chromium, the user's
 system Chrome, a hosted browser service) be interchangeable behind one
 tool surface, and lets a host enforce the same consent rules whichever
 provider is in use.
+
+**Signing in.** A host can list the accounts a browser holds, but an agent
+that meets a sign-in page still has to guess which account to use, which
+method, and whether a code will be asked. It then creates a second
+account, or picks the wrong one. This AIP therefore records how an account
+signs in, says who may assert it, gives provider sign-in one bounded tool,
+and keeps a trace of sign-ins that holds no secret.
 
 ## Terminology
 
@@ -189,7 +196,8 @@ together.
 **M4** (core). A manifest MUST NOT list in `implements[]` a tool whose
 capability gate is closed: `browser.list_requests`,
 `browser.get_request_body` and `browser.cdp_send` need `cdp`;
-`browser.download` needs `downloads`; `browser.act` needs `aiActions`.
+`browser.download` needs `downloads`; `browser.act` needs `aiActions`;
+`browser.sign_in_with` needs `trustedInput`.
 
 **M5** (core). `profiles.modes` containing `persistent` requires
 `capabilities.persistentProfile`; containing `import` or `clone`
@@ -230,10 +238,13 @@ this AIP fixes ids, gates and levels.
 | `browser.profile.refresh` | `cookies` or `storageState` | profile | Re-read granted domains from the granted source. |
 | `browser.profile.revoke` | `cookies` or `storageState` | profile | Revoke a grant or some of its domains. |
 | `browser.list_instances` | none | core | List the instances the host serves: name, engine, state, profiles, purpose. |
-| `browser.list_accounts` | none | core | List account records: site, account, profile, `session`, `source`, grant ids. Never a value. |
+| `browser.list_accounts` | none | core | List account records: site, account, profile, `session`, `source`, grant ids, and `signIn` when there is one (C18). Never a value. |
 | `browser.list_owned_tabs` | none | interaction | List the targets owned by the caller session, or, for an operator, every target grouped by owner. |
 | `browser.close_tab` | none | interaction | Close one target the caller session owns. Input `{ tabId?: string }`. |
 | `browser.press_key` | none | interaction | Send a key press to a target the caller session owns. Input `{ key: string, modifiers?: ("Alt" \| "Control" \| "Meta" \| "Shift")[], tabId?: string }`. |
+| `browser.sign_in_with` | `trustedInput` | interaction | Sign an owned target in through an identity provider, with one named account. |
+| `browser.sign_in_book_get` | none | profile | Read one sign-in record by `id` (C19). Never a value. |
+| `browser.sign_in_book_propose` | none | profile | Propose a sign-in record. It stays a proposal (C19). |
 
 There is deliberately no tool that creates or widens a grant (C7).
 `browser.tabs` keeps its meaning and gate (T1); the three `list_*` ids
@@ -267,7 +278,11 @@ click in the browser, L14) and `browser:not_owner` (the target belongs to
 another caller session, L15), `browser:command_refused` (a protocol
 method outside an attached instance's allowlist, § Security considerations)
 and `browser:target_obscured` (a click whose point does not hit the
-resolved element or one of its descendants, T7). They follow AIP-14's
+resolved element or one of its descendants, T7),
+`browser:target_not_found` and `browser:ambiguous_target` (a label selector
+matches nothing or several elements, T8), `browser:sign_in_stopped` (a
+provider sign-in ended without success, T10) and `browser:record_conflict`
+(a proposal contradicts an observed sign-in record, C19). They follow AIP-14's
 domain-prefix convention. A `browser:target_obscured` error carries the
 body `{ code, error, tool, covering: { tag, role?, text? } }`;
 `covering.text` is cut at 80 characters and any URL in it is reduced to
@@ -297,6 +312,175 @@ open shadow roots; a label of the element counts), and MUST return
 `browser:target_obscured` (T4) instead. The point is the centre of the
 element's first client rect after scrolling it into view; the hit node
 is what `document.elementFromPoint` returns there.
+
+**T8** (interaction). The `selector` of `browser.click` is a CSS selector. A
+provider MAY also accept `text=<label>` (rendered text) and `aria=<accessible
+name>`. Both match visible, clickable elements only, on the whole label, after
+trimming, collapsing white space and folding case. A provider that accepts
+them MUST NOT click unless exactly one element matches: it answers
+`browser:target_not_found` when none does and `browser:ambiguous_target` when
+several do, with the body `{ code, error, tool, kind, label, count }` (`kind`
+is `text` or `aria`, `label` is cut at 80 characters). Nested clickable
+elements with the same label count as one. T7 applies to the element found.
+Clickable elements are buttons, links with an `href`, `summary`, `label`,
+submit, button, checkbox and radio inputs, and elements with the role
+`button`, `link`, `menuitem`, `option`, `tab`, `checkbox` or `radio`. The
+accessible name SHOULD follow the W3C Accessible Name computation (AccName
+1.2).
+
+**T9** (interaction). When a click opens targets that belong to the caller
+(L15), its result SHOULD list them as `popups[]`: `{ tabId, url, origin,
+title, pending? }`. A host that lists them SHOULD wait, for a bounded time,
+until each one has left its initial blank page. If the time runs out, `url`
+and `origin` are `null` and `pending` is `true`; this is not an error, the
+click took place. `url` MUST NOT contain a query, a fragment or userinfo: a
+provider's sign-in address carries state and tokens there.
+
+**T10** (interaction). `browser.sign_in_with` takes `{ provider, account,
+accountEvidence?, tabId?, buttonText?, acceptTerms? }`. It clicks the site's
+button for `provider`, follows the popup, the redirect or the browser's own
+account dialog, chooses `account`, comes back to the first target and
+reports what the host measured. The first target is `tabId`, or the caller's
+current target when it is omitted. `account` is the address to choose at the
+provider, compared whole after trimming and folding case; it is the
+`providerAccount` of a record, not the name the site shows. `buttonText`
+replaces the labels the host looks for on the site's button, matched as
+`text=` in T8. The *site origin* is the committed origin of the first target
+when the call starts. If the page moves by itself to another sign-in page
+before the click, that page becomes the start and the evidence is checked
+again for its origin.
+
+**A browser cannot prove that an account exists on a site.** Neither the
+provider's chooser nor the browser's dialog knows the site's accounts, and
+some sites create one silently when the provider answers. Evidence therefore
+comes from the caller. `accountEvidence` is `{ source, date }`: a short
+pointer to why the account is known to exist, and its date (`YYYY-MM-DD`). It
+is a claim, recorded as such; it MUST NOT hold a secret, a code, a link that
+signs someone in or message contents. The caller may omit it only when a
+record in state `observed` (C19) has the same `profileRef`, `provider` and
+`providerAccount`, and a `url` on the site origin. A record in any other
+state, or one changed outside the host, is not evidence. With neither, the
+host MUST stop with `account_evidence_required` before it acts on the page.
+
+The tool is bounded as follows:
+
+- the host pins the origins of each provider it supports, in its own
+  configuration: never from the page, the caller or a record. A `provider` it
+  does not support is an invalid argument. Before every action on a provider
+  page it MUST check the committed origin of that page. A page on any other
+  origin is never acted on;
+- it chooses only the entry whose address equals `account`. It MUST NOT choose
+  another one, nor an entry that adds an account;
+- it MUST NOT activate a control that creates an account, and MUST stop on
+  every sign-up it detects. It MUST NOT claim more than that;
+- it ticks a terms checkbox only when `acceptTerms` is `true`;
+- it never types a password or a code, and never grants extra access.
+
+*Browser dialog.* Some sites ask the browser itself to show the account chooser
+(Federated Credential Management). No page opens, and the dialog appears neither
+in the document nor in a screenshot. A host that supports it reports
+`presentation: "browser_dialog"` and follows these rules:
+
+- it uses only a dialog that opened after its own click, on the caller's
+  target. It dismisses one that was already open, without choosing in it;
+- the provider configuration address of the entry (`configURL`) MUST be on an
+  origin pinned for that provider. A provider without a pinned one is refused
+  with `provider_origin_mismatch`;
+- it chooses at most once per call, and only an entry whose whole address
+  equals `account` and that the browser reports as a returning sign-in. A
+  sign-up, or an unknown state, stops with `signup_form`. "Returning" is what
+  the provider or the browser's history says, not proof that the site has the
+  account;
+- when the browser signs in again without asking, the same checks apply, and a
+  failed check is never reported as a success;
+- if the provider opens a further page after the choice, the host does not act
+  on it and stops with `consent_scopes`;
+- a dialog left open by a stop is dismissed. Addresses and text read from a
+  dialog MUST NOT be logged or returned.
+
+A host that does not support these dialogs sees no page open and stops with
+`timeout`.
+
+*Success.* Whatever the presentation, success is judged on the first target
+only. A page that still asks for a password, a code, a confirmation or a
+consent is not a success. A host may fail to recognise such a page, and SHOULD
+document that limit. The final origin MUST NOT be a pinned origin of a
+provider, unless it is the site origin. When the host observed the provider's
+page, the final origin may differ from the site origin, because many sites
+sign in on one origin and work on another. The host MUST return the final
+origin to the caller and MUST NOT claim that it is the right site; checking
+that is up to the caller.
+
+A provider that already knows the user may redirect back too fast for the host
+to see its page. The host MUST NOT turn this into a failure by itself, nor
+into evidence. When it did not observe the provider's page, it accepts success
+only on the site origin. If the first target is still on another origin when
+the time runs out, it stops with `provider_origin_mismatch`. A request to the
+provider is not a return from it: the host MUST NOT treat the flow as finished
+until the first target has left the provider or the popup has closed.
+
+A site may also sign the user in before the host clicks. The evidence check
+still comes first. If the first target was showing a sign-in page, leaves it
+by itself and passes the same success checks on the site origin, the host
+reports `alreadySignedIn: true` and does not click the provider's button.
+This says that the page is signed in, not with which account. A first target
+that never showed a sign-in page is not a success: it stops with
+`provider_button_not_found`.
+
+On success it returns `{ signedIn: true, url, origin, accountSeen,
+providerPageSeen, alreadySignedIn, presentation, recorded? }`.
+
+- `accountSeen` is `true` only when `account` was matched during this call, on
+  a pinned provider page or in a browser dialog with a pinned configuration
+  origin. A provider that lets the user through without showing the account
+  yields `false`.
+- `providerPageSeen` is `true` when the host observed a pinned provider origin
+  in the main document of the first target or its popup, after its click.
+  `false` means that the host did not observe it, never that it did not
+  happen. It is also `false` for a browser dialog, which opens no page.
+- `alreadySignedIn` is `true` when sign-in was confirmed before any click on
+  the provider's button. `accountSeen` and `providerPageSeen` are then `false`
+  and `presentation` is `null`.
+- `presentation` is `popup` when a popup opened, `browser_dialog` for a
+  browser dialog and `redirect` otherwise, observed or not. A record or an
+  entry omits it instead of `null`.
+- `recorded` is `true` when a sign-in record was created or updated, `false`
+  when it could not be written, and absent when there was nothing to write.
+
+`url` follows T9. A success with `accountSeen: true` creates the record or
+updates the matching one, in state `observed`. A record the host creates has
+`site` set to the host name of the site origin, `autonomy: "approval"` and
+`recordedBy.how: "observed"`. If the record would not validate against
+`$defs/account`, for example because the site origin is `localhost`, an IP
+address or not `https`, none is written and `recorded` is `false`. A success
+with `accountSeen: false` MUST NOT create a record or move one to `observed`
+(C19). It may refresh the session state of a record that already matches,
+except when `alreadySignedIn` is `true`: then no record is written.
+
+In every other case it fails with `browser:sign_in_stopped` and the body `{
+code, error, tool, reason, provider, origin?, tabId? }`. `origin` is the
+committed origin of a page, never one read from a dialog, and `tabId` names a
+popup left open. The `reason` is one of:
+
+| `reason` | Meaning |
+|---|---|
+| `account_evidence_required` | No evidence that the account exists on this site. |
+| `provider_button_not_found` | No single button for this provider on the page. |
+| `provider_origin_mismatch` | The page reached, or the dialog's configuration, is not on a pinned origin; or the first target ended on another origin and the provider's page was not observed. |
+| `popup_unowned` | A page opened after the click and the host cannot establish that the first target opened it. |
+| `terms_required` | The site asks to accept terms and `acceptTerms` is not set. |
+| `account_not_in_chooser` | The provider does not offer `account`. |
+| `consent_scopes` | The provider asks to grant access, or needs a further page after a dialog, or a page that signed in by itself asks for consent. A person decides. |
+| `password_required` | The provider, or the browser's dialog, asks to sign in to the provider first. |
+| `code_required` | The provider or the site asks for a code or a confirmation on another device. |
+| `passkey_required` | A passkey, fingerprint or security key is needed. |
+| `captcha` | The page asks to prove the user is human. |
+| `signup_form` | The site or the provider offers to create an account, or a dialog entry is not reported as a returning sign-in. |
+| `not_confirmed` | The flow ended but the host could not confirm the sign-in on the first target, for example because the site still asks for its own password. |
+| `timeout` | A step did not finish in time. |
+
+A stop is a result to report, not an obstacle to work around: the host MUST
+NOT try another method by itself.
 
 ### 3. Instance lifecycle
 
@@ -417,6 +601,14 @@ profile request by copying a whole user profile unless a recorded
 full-profile grant covers it (C3). L13 governs launching; attaching to a
 browser the user already runs is L14.
 
+When a host signs in inside a separate, fresh instance and then moves the
+session to the instance an agent uses, that move is a granted injection. It
+MUST act under a recorded grant for the target profile, MUST copy only the
+domains that grant names, and MUST record the account as `source: "synced"`
+with `syncedFrom`, `syncedAt` and the grant's id. The domains come from the
+operator's configuration, never from a sign-in record. The move MUST NOT
+target an attached instance (L14, C16).
+
 **L14** (core). An **attached instance** is one the host did not launch:
 the user's own browser, reached through an opt-in the user performs in
 that browser (for Chrome 144 and later, `chrome://inspect/#remote-debugging`,
@@ -474,6 +666,9 @@ a user's profile or persist session material: `profiles.modes` includes
 `import`, `native-login`, `clone` or `attach`, or `capabilities.cookies` or
 `capabilities.storageState` is set. Its rules are tested at the
 `profile` level.
+
+C18 to C20 apply to a host that keeps sign-in records or serves
+`browser.sign_in_with`, whatever its profile modes.
 
 **Session material** is cookies, storage state, profile directories and
 anything derived from them (a decrypted temporary copy, a warm tab or
@@ -599,6 +794,108 @@ user logged in there; `synced`: material copied in under a grant, with
 A grant MAY carry `profileRef` next to `sessionId`. `sessionId` keeps its
 meaning, and no ledger line is rewritten (C10).
 
+**C18** (profile). An account record MAY carry `signIn`, which describes how
+the account signs in: the exact address, the method, the provider and the
+address to choose there, what the site last asked for, and the last observed
+sign-in. It MUST NOT contain a password, a code, a cookie, a recovery code, a
+phone number or an address parameter. A password is named by an AIP-19
+reference (`secretRef`). `signIn` authorizes nothing: C17 applies to it as a
+whole. A host MUST NOT take from it the origins where a secret may be filled,
+nor the domains of a session hand-over. `autonomy` and `roles` are advisory,
+not enforced: they tell an agent what the operator expects and stop nothing.
+An agent SHOULD ask a person before it uses a record whose `autonomy` is
+`approval`, or whose `roles` do not include its own.
+
+**C19** (profile). A record is a claim until the host has seen it work.
+
+- An agent MAY propose a record. `browser.sign_in_book_propose` takes `{ id?,
+  site, account?, profileRef, signIn }`, where `signIn` leaves out what only a
+  host writes (`presentation`, `state`, `stateReason`, `lastSignIn`,
+  `recordedBy`), and returns `{ record }`. It creates the record in state
+  `proposed`, or replaces one that is still `proposed`.
+  `browser.sign_in_book_get` takes `{ id }` and returns `{ record }`, in any
+  state, or `{ record: null, reason }`.
+- Only the host moves a record to `observed`, after a sign-in it measured
+  itself: the final origin it read from the browser, the sign-in page left
+  behind, and, for a provider, `accountSeen` as T10 defines it. Text found on
+  the page is supporting evidence at most, because the page controls it.
+- A host MUST refuse a proposal that carries a field only a host writes. It
+  completes the rest: `state: "proposed"`, `recordedBy` with the current time
+  and `how: "proposed"`, and, when absent, `autonomy: "approval"` and a
+  generated `id`. A new record gets `session: "unknown"`, `source: "native"`
+  and an empty `grantIds`; one that replaces a `proposed` record keeps the
+  values that record had. The host MUST refuse the proposal if the completed
+  record does not validate against `$defs/account`.
+- A schema cannot recognise every secret in free text, so C18 also binds the
+  agent that writes `notes` or `challenge.hint`.
+- A host MUST NOT copy page content into a record. It may store the result of
+  a comparison ("the expected address is shown": yes or no).
+- Once the host has moved a record out of `proposed`, a proposal may change
+  only `workUrl`, `group`, `default` and `notes`. If any other field differs,
+  it changes nothing and answers `browser:record_conflict` with the body `{
+  code, error, tool, fields }`. Those fields change through a human approval
+  (AIP-7) that names the exact difference.
+- A stop of `browser.sign_in_with` moves the matching record to `challenge`
+  (`code_required`), `blocked` (`passkey_required`, `captcha`) or `reconnect`
+  (`password_required`), with the reason in `stateReason`. A later success
+  with `accountSeen: true` moves it back to `observed`. When there is no
+  matching record, such a stop creates one only if the account was seen. Only
+  a person sets or leaves `retired`: `browser.sign_in_with` MUST NOT change a
+  retired record.
+- A `proposed` record is treated as `autonomy: "approval"`, whatever it says.
+- A host that stores records in files an agent can write MUST detect a change
+  it did not make, use its last recorded version, treat it as `autonomy:
+  "approval"` and report the change.
+
+**C20** (profile). A host that signs in SHOULD keep an entry for each attempt:
+time, caller session, site, account, method, provider and result (`signed_in`,
+or the `reason` of T10), and, when known, the presentation, the final origin
+and the evidence: `{ kind: "book" }` for a matching observed record, or `{
+kind: "claimed", source, date }` for what the caller said. For a success, the
+entry also keeps `accountSeen`, `providerPageSeen` and `alreadySignedIn`, with
+the meaning T10 gives them. A claim MUST NOT be shown as something the host
+observed. A host MUST drop the query, the fragment and any userinfo from a URL
+in `source`, and SHOULD keep its origin only, because a path can hold a token
+too. The entry MUST NOT contain any value typed or read on a page. A host that
+lists visited sites MUST list origins or host names only, and SHOULD use the
+origin the browser committed rather than the address the caller asked for.
+What a caller does on a sign-in page with the page tools alone is a visit: the
+host MUST NOT report it as a sign-in.
+
+An account record with `signIn`:
+
+```json
+{
+  "id": "example-console",
+  "site": "example.com",
+  "account": "user@example.com",
+  "profileRef": "work-browser/default",
+  "session": "valid",
+  "verifiedAt": "2027-01-05T10:00:00Z",
+  "source": "native",
+  "grantIds": [],
+  "signIn": {
+    "url": "https://account.example.com/login",
+    "workUrl": "https://console.example.com/",
+    "method": "provider",
+    "provider": "google",
+    "providerAccount": "user@example.com",
+    "presentation": "popup",
+    "termsCheckbox": true,
+    "challenge": { "type": "none" },
+    "autonomy": "approval",
+    "state": "observed",
+    "lastSignIn": {
+      "at": "2027-01-05T10:00:00Z",
+      "by": "sess_example",
+      "finalOrigin": "https://console.example.com",
+      "accountSeen": true
+    },
+    "recordedBy": { "at": "2027-01-05T10:00:00Z", "how": "observed" }
+  }
+}
+```
+
 ### 5. Recording artifact
 
 A **recording** is what a host writes when a human asked to see, or to
@@ -686,9 +983,11 @@ value, a fragment of it or its length; the line MUST carry
 is `input[type=password]`, or its `autocomplete` contains `password`,
 `one-time-code` or a `cc-` token, or the writer cannot tell. The
 expression of an `evaluate` SHOULD be summarized, not stored. `url` fields
-MUST drop the fragment and any userinfo, and a writer SHOULD drop query
-parameters it knows to be credentials. An `error` carries a code (T4 or a
-vendor code) and a short message, scrubbed as in § Security considerations.
+MUST drop the fragment and any userinfo. A writer cannot know which
+parameters are credentials, so it SHOULD drop the whole query, and MUST do
+so when the host serves `browser.sign_in_with`. An `error` carries a code
+(T4 or a vendor code) and a short message, scrubbed as in § Security
+considerations.
 
 **R8** (recording). Unless the operator turned it off for that
 recording, `manifest.redaction.passwordFields` MUST be `masked`, and no
@@ -767,10 +1066,10 @@ deliberately broken fake, which it MUST fail.
 | Level | Applies to | Tests |
 |---|---|---|
 | `core` | every provider | manifest rules M1 to M6; tool gate T1 to T4 (including that a provider without `cdp` answers `browser.list_requests` with `browser:unsupported`); lifecycle L1 to L10, L13 and L14; T5; `browser.list_instances`, `browser.list_accounts`; `browser.navigate`, `browser.evaluate`, `browser.get_dom`, `browser.screenshot` |
-| `interaction` | providers serving input tools | `browser.click`, `browser.fill`, `browser.act`, `browser.tabs`, `browser.list_owned_tabs`, `browser.close_tab`, `browser.press_key`; L11, L12, L15, L16; T6, T7 |
+| `interaction` | providers serving input tools | `browser.click`, `browser.fill`, `browser.act`, `browser.tabs`, `browser.list_owned_tabs`, `browser.close_tab`, `browser.press_key`, `browser.sign_in_with`; L11, L12, L15, L16; T6 to T10 |
 | `network` | providers with `cdp` | `browser.list_requests`, `browser.get_request_body`, `browser.cdp_send` |
 | `download` | providers with `downloads` | `browser.download` |
-| `profile` | providers with `cookies` or `storageState`, and hosts that attach | C1 to C17; `browser.profile.list`, `.refresh`, `.revoke` |
+| `profile` | providers with `cookies` or `storageState`, hosts that attach, and hosts that keep sign-in records or serve `browser.sign_in_with` (C18 to C20 only) | C1 to C20; `browser.profile.list`, `.refresh`, `.revoke`; `browser.sign_in_book_get`, `browser.sign_in_book_propose` |
 | `recording` | providers with `recording` other than `none`, and the host recorder that writes their recordings | R1 to R16, against the sample recording and against a deliberately broken one (a value in a password `fill`, a gap in `i`, an unmasked password frame), which it MUST reject |
 | `recipes` | hosts that load recipes | P1 to P15; `browser.list_recipes` and `browser.recipe_guide`; the origin guard, both write gates and the account resolution, including that no tool call creates or decides an approval |
 
@@ -791,6 +1090,9 @@ Rule index (every rule names its level; this table is the fixture):
 | T5 | core | `core.tools.list-never-values` |
 | T6 | interaction | `interaction.tools.owned-tabs-scope` |
 | T7 | interaction | `interaction.tools.click-hit-test` |
+| T8 | interaction | `interaction.tools.click-by-label` |
+| T9 | interaction | `interaction.tools.click-popup-address` |
+| T10 | interaction | `interaction.tools.sign-in-stops` |
 | L1 | core | `core.lifecycle.states` |
 | L2 | core | `core.lifecycle.launch-idempotent` |
 | L3 | core | `core.lifecycle.attach-not-ready` |
@@ -824,6 +1126,9 @@ Rule index (every rule names its level; this table is the fixture):
 | C15 | profile | `profile.consent.attach-revoke-detaches` |
 | C16 | profile | `profile.consent.attach-no-sink` |
 | C17 | profile | `profile.consent.account-not-authority` |
+| C18 | profile | `profile.consent.sign-in-no-secret` |
+| C19 | profile | `profile.consent.sign-in-observed-by-host` |
+| C20 | profile | `profile.consent.sign-in-log-no-address` |
 | R1 | recording | `recording.layout.directory` |
 | R2 | recording | `recording.manifest.schema` |
 | R3 | recording | `recording.jsonl.append-only` |
@@ -870,6 +1175,21 @@ an agent caller and asserts that no call changes the domain set. The L15 hook op
 and R8 hooks plant a canary password in a test page, fill it through the
 recorder and search every file of the recording for it, and check the
 pixels of the masked region.
+
+The T10 hook serves fake provider pages and asserts, for each `reason`, that
+nothing is clicked after the stop. It also asserts that a call without evidence
+touches nothing, that a dialog entry marked as a sign-up is never chosen, and
+that a verification page is never a success. It also asserts that a redirect too
+fast to be observed gives a success with `providerPageSeen: false`, that a page
+already signed in gives `alreadySignedIn: true` without a click, and that
+neither creates a record. The C18 and C20 hooks plant a canary in an address
+parameter and in a page, then search every record, entry and result.
+
+These rules bind a provider or host only for what it offers: T8 when it
+accepts label selectors, T9 when it lists popups, T10 when it serves
+`browser.sign_in_with`, C18 to C20 when it keeps sign-in records or serves
+that tool. A provider that does not serve a sign-in tool answers
+`browser:unsupported` (T3) and passes its level without it.
 
 ### 7. Observers
 
@@ -937,7 +1257,9 @@ for them: not their length, not a hash, not a boolean that says the value
 was empty. Whether a target is a password field is not known to the host
 from the arguments; an observer that needs it asks the page itself, and
 an observer that persists anything applies R7 and R8 on top. Tool results
-are never passed to `afterCall`.
+are never passed to `afterCall`. For `browser.sign_in_with`, `account` and
+`accountEvidence` are removed too, and so is the whole input of
+`browser.sign_in_book_propose`.
 
 **O8** (observers). A host that loads observers from a file does so from
 the operator's own environment only, never from a tool argument, an
@@ -1280,6 +1602,23 @@ close another session's targets (L15).
   ledger or telemetry (C9). Error messages from providers SHOULD be
   scrubbed before they cross the host boundary, since a provider may echo
   a request that contained a value.
+- **Sign-in records are not a lock.** They help an agent pick the right
+  account. On a host where agents run as the same user, they can be edited.
+  What protects a password is the secret store's own binding to an origin, and
+  what protects a decision is the approval (AIP-7).
+- **The page is not a witness.** A page can show any address and any message.
+  Only the committed origin and a choice made on a pinned provider origin or
+  in a browser dialog with a pinned configuration origin count as evidence
+  (C19).
+- **Existence is not provable.** No signal available to a browser shows that a
+  site already has an account. `accountEvidence` makes the caller state why it
+  believes so and leaves a trace; it does not make the statement true. The
+  tool also signs in to whichever site the first target shows. The caller MUST
+  check that it is the intended one.
+- **A signed-in browser is shared.** Once a session is in a profile, every
+  agent that drives that profile can use it. `autonomy` and `roles` are
+  advisory, not enforced (C18): they limit neither signing in nor what
+  follows.
 
 **Recipes.** A recipe (§ 8) is code running inside the host next to
 logged-in profiles. The origin guard and the write gates (P8 to P10) are a
@@ -1341,6 +1680,16 @@ follow L15: closing an unowned or another caller's tab answers
 host MAY close an owned target itself even when raw target-closing CDP
 methods stay refused to agents.
 
+**Signing in to a site (2026-12).** T8 to T10, C18 to C20 and the three
+sign-in ids are additive to `browser/v1`: they bind only a host that offers
+them (§ 6), so a host that conforms to 1.0.0 and adds none of them still
+conforms. Two points to know. `$defs/account` is closed, so a reader that
+validates records against the 1.0.0 schema rejects `signIn` and must take
+the 1.1.0 schema first; records without `signIn` are unchanged. R7 now
+recommends dropping the whole query from recorded addresses, and requires it
+only of a host that serves `browser.sign_in_with`. Lines already written
+stay valid.
+
 Since 2026-10-23 ([AIP-70](/docs/aip-70)) the canonical schema id is `browser.recording/v1`; documents that declare `browser-recording/v1` remain valid, and hosts MUST accept both.
 
 ## Open questions
@@ -1379,3 +1728,4 @@ Since 2026-10-23 ([AIP-70](/docs/aip-70)) the canonical schema id is `browser.re
 | Version | Date | Change |
 |---|---|---|
 | 1.0.0 | 2026-12-11 | Promoted to Stable. |
+| 1.1.0 | 2026-12-29 | Signing in to a site: `browser.sign_in_with` and the two `sign_in_book` ids, label selectors and popup addresses for `browser.click` (T8 to T10), sign-in records (C18 to C20, `$defs/signIn`), session hand-over (L13). R7 recommends dropping the whole query from recorded addresses, and requires it of a host that serves `browser.sign_in_with`. |
