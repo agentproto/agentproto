@@ -358,8 +358,12 @@ only `convert`.
 scale across `decimals`. A fixed edge declares its `rate.ratio` as a positive
 decimal string in destination major units per source major unit, such as
 `"1.25"`. It uses digits with an optional fractional part, without a sign or
-exponent. Compute the destination minor units from the exact decimal and
-round down to a whole minor unit. A conformant implementation MUST provide a
+exponent. Asset declarations with numeric ratios fail schema validation.
+To migrate an existing declaration, replace each numeric ratio with its
+quoted decimal value, for example `"ratio": "1.25"` in JSON. Apply the
+minor-unit formula in [AIP-74](./aip-74.mdx), rule 9:
+`out = floor(in × ratio × 10^(decimals(to) − decimals(from)))`.
+Compute the product exactly before flooring. A conformant implementation MUST provide a
 `verifyNoArbitrage` check (negative-cycle detection over `-log(rate)`) and gate
 it in CI: no cycle of convert edges may have a rate product > 1.
 
