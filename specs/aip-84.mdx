@@ -1,6 +1,6 @@
 ---
 aip: 84
-title: "AIP-84: CONVERSE (converse/v1): inbound human messages with a declared origin, and replies routed back to it"
+title: "AIP-84: INBOUND (inbound/v1): inbound human messages with a declared origin, and replies routed back to it"
 description: "Companion to AIP-80 (REACH). Defines the inbound message a host receives from a human surface (origin: adapter, conversation, author with a declared verification; content; message id; in-reply-to; sent-at), the reply that names the origin it answers and leaves through the same adapter instance, the audience of a reply (conversation by default; author or principal only when explicit), refusals as reach/v1 receipts, and a separate capabilities interface. Adapters declare what they verified and never assign trust. Batching, trust levels, rate caps, header rendering and configuration stay with the host."
 author: Agentproto Contributors <contributors@agentproto.invalid>
 status: Draft
@@ -15,7 +15,7 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 | Field | Value |
 |---|---|
 | AIP | 84 (editors confirm) |
-| Title | CONVERSE (converse/v1) |
+| Title | INBOUND (inbound/v1) |
 | Status | Draft |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: owns the word "channel"), [AIP-80](/docs/aip-80) (REACH: content shape, receipts, adapters) |
@@ -25,14 +25,18 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 
 ## Abstract
 
-CONVERSE specifies the contract between a host and a human surface for
+INBOUND specifies the contract between a host and a human surface for
 conversation: an inbound message that carries a structured origin (which
 adapter instance, which conversation, which author, and how the author
 was verified), and a reply that names the origin it answers and leaves
 through the same adapter instance. An adapter declares what it verified
 and never assigns permission or trust. A refused reply is a
 [AIP-80](/docs/aip-80) receipt, never a thrown error and never a silent
-reroute.
+reroute. INBOUND is the inbound counterpart of [AIP-80](/docs/aip-80)
+(REACH): REACH is outbound, and INBOUND is what a host does with a
+message a human starts and the reply routed back.
+
+The draft was first circulated as CONVERSE.
 
 ## Motivation
 
@@ -82,7 +86,7 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 ### The inbound message
 
 ```ts
-interface ConverseOrigin {
+interface InboundOrigin {
   adapter: { kind: string; instance: string }
   conversation: {
     id: string
@@ -95,8 +99,8 @@ interface ConverseOrigin {
   }
 }
 
-interface ConverseInbound {
-  origin: ConverseOrigin
+interface InboundMessage {
+  origin: InboundOrigin
   content: ReachContent   // the AIP-80 content shape, unchanged
   messageId: string       // unique within the conversation, assigned by the adapter
   inReplyTo?: string      // messageId this message answers, when the surface says so
@@ -147,13 +151,13 @@ author it could not verify (`verifiedBy: "none"`).
 ### Reply
 
 ```ts
-type ConverseAudience = "conversation" | "author" | "principal"
+type InboundAudience = "conversation" | "author" | "principal"
 
-interface ConverseReply {
-  to: ConverseOrigin          // the origin being answered
+interface InboundReply {
+  to: InboundOrigin          // the origin being answered
   inReplyTo: string           // the messageId being answered
   content: ReachContent
-  audience?: ConverseAudience // default: "conversation"
+  audience?: InboundAudience // default: "conversation"
   dedupeKey: string
 }
 ```
@@ -168,7 +172,7 @@ interface ConverseReply {
   - `author`: the author alone, through the same adapter instance
     (for example a private message to a person who wrote in a group);
   - `principal`: the principal of [AIP-80](/docs/aip-80), through the
-    host's AIP-80 route. This is an AIP-80 `tell`, not a CONVERSE
+    host's AIP-80 route. This is an AIP-80 `tell`, not an INBOUND
     delivery, and is subject to the host's routes.
 - The host refuses a reply it cannot send as specified, with a receipt
   (below). It MUST NOT silently reroute: not to another adapter
@@ -202,12 +206,12 @@ never `undelivered`.
 
 ### Capabilities
 
-CONVERSE does not amend `ReachCapabilities`, which belongs to the Stable
-[AIP-80](/docs/aip-80). An adapter that converses declares a separate
-interface, per instance:
+INBOUND does not amend `ReachCapabilities`, which belongs to the Stable
+[AIP-80](/docs/aip-80). An adapter that implements this contract declares
+a separate interface, per instance:
 
 ```ts
-interface ConverseCapabilities {
+interface InboundCapabilities {
   inbound: boolean   // delivers inbound messages from humans
   threads: boolean   // distinguishes threads inside a conversation
   author: boolean    // gives a stable author.id (false: author.id is the conversation id)
@@ -226,7 +230,7 @@ independent.
 
 A conformant adapter:
 
-1. produces `ConverseInbound` values that satisfy the shapes above and
+1. produces `InboundMessage` values that satisfy the shapes above and
    never sets a trust or permission field;
 2. sets `verifiedBy` truthfully and `none` when unverified;
 3. answers every reply with a well-formed receipt, using the normalized
@@ -252,7 +256,7 @@ several humans, a thread belongs to a surface), so a reply cannot be
 expressed by stretching `to`. Adding inbound conversation to REACH
 would also mix a second decision, what a host does with a message a
 human starts, into a contract whose conformance is already published.
-One decision at one boundary: CONVERSE composes with REACH, reusing its
+One decision at one boundary: INBOUND composes with REACH, reusing its
 content and receipts, and leaves it untouched.
 
 **Why a separate capabilities interface.** Amending `ReachCapabilities`
@@ -272,20 +276,20 @@ bug from becoming a privilege.
 **Overlaps.**
 
 - [AIP-80](/docs/aip-80): outbound to a principal, and answers to asks.
-  CONVERSE is the other direction and the reply to it.
+  INBOUND is the other direction and the reply to it.
 - [AIP-7](/docs/aip-7): reserves "channel" for who may decide an
-  approval. CONVERSE says "adapter", "conversation" and "origin", and
+  approval. INBOUND says "adapter", "conversation" and "origin", and
   an inbound message is never a decision on an approval.
 - [AIP-82](/docs/aip-82): standing permissions are granted by a human
   approval and enforced by the host. An origin or `verifiedBy` never
   creates or widens one.
 - AIP-DELIVERY-TRIAGE: decides what happens to an accepted message
-  between producer and inbox (wake, fyi, drop, batching). CONVERSE
+  between producer and inbox (wake, fyi, drop, batching). INBOUND
   only specifies the message and its reply.
 - MCP elicitation: a transport for a request to a human. It stays a
   transport and never an authority; a host MAY front it with an
   adapter, and an accept still follows the AIP-80 answer rules.
-- ACP (Agent Client Protocol): between a client and an agent. CONVERSE
+- ACP (Agent Client Protocol): between a client and an agent. INBOUND
   is between a human surface and a host, not a client-agent protocol.
 
 ## Reference Implementation
@@ -294,22 +298,22 @@ Partial, in [`agentproto/ts`](https://github.com/agentproto/ts).
 
 What exists, in `packages/reach` (exported by the package):
 
-- the types (`converse-types.ts`) and the normalized refusal reasons,
-  with `converseRefusal`;
-- strict parsers (`parseConverseOrigin`, `parseConverseInbound`,
-  `parseConverseReply`, `parseConverseCapabilities`), and
-  `converseAudienceOf`, `converseOriginMatches` and
-  `checkConverseInboundAgainstCapabilities` (`converse.ts`).
+- the types (`inbound-types.ts`) and the normalized refusal reasons,
+  with `inboundRefusal`;
+- strict parsers (`parseInboundOrigin`, `parseInboundMessage`,
+  `parseInboundReply`, `parseInboundCapabilities`), and
+  `inboundAudienceOf`, `inboundOriginMatches` and
+  `checkInboundMessageAgainstCapabilities` (`inbound.ts`).
 
 What is missing:
 
-- a conformance suite for CONVERSE (the package's suite covers
+- a conformance suite for INBOUND (the package's suite covers
   AIP-80 only);
 - an adapter that listens for inbound messages on a messaging surface;
 - the migration of the runtime's inbound router from `[name · surface]`
   text attribution to the structured origin.
 
-One difference with this text: the package's `ConverseCapabilities`
+One difference with this text: the package's `InboundCapabilities`
 still declares a `mentions` capability, which this AIP does not define
 because no inbound message carries the corresponding field.
 
