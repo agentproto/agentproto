@@ -1,6 +1,6 @@
 ---
-aip: XXXX
-title: "AIP-XXXX: CONVERSE (converse/v1): inbound human messages with a declared origin, and replies routed back to it"
+aip: 84
+title: "AIP-84: CONVERSE (converse/v1): inbound human messages with a declared origin, and replies routed back to it"
 description: "Companion to AIP-80 (REACH). Defines the inbound message a host receives from a human surface (origin: adapter, conversation, author with a declared verification; content; message id; in-reply-to; sent-at), the reply that names the origin it answers and leaves through the same adapter instance, the audience of a reply (conversation by default; author or principal only when explicit), refusals as reach/v1 receipts, and a separate capabilities interface. Adapters declare what they verified and never assign trust. Batching, trust levels, rate caps, header rendering and configuration stay with the host."
 author: Agentproto Contributors <contributors@agentproto.invalid>
 status: Draft
@@ -14,14 +14,14 @@ ref-impl: https://github.com/agentproto/ts/tree/main/packages/reach
 
 | Field | Value |
 |---|---|
-| AIP | XXXX (provisional, editors assign the final number) |
+| AIP | 84 (editors confirm) |
 | Title | CONVERSE (converse/v1) |
 | Status | Draft |
 | Type | Schema |
 | Requires | [AIP-1](/docs/aip-1) (process), [AIP-7](/docs/aip-7) (GOVERNANCE: owns the word "channel"), [AIP-80](/docs/aip-80) (REACH: content shape, receipts, adapters) |
 | Composes with | [AIP-82](/docs/aip-82) (MANDATE: standing permissions are granted by a host, never by an adapter), AIP-DELIVERY-TRIAGE (what happens after an inbound message is accepted) |
 | Created | 2026-12-23 |
-| Reference Implementation | Follows in [`agentproto/ts`](https://github.com/agentproto/ts) in a separate PR (see Reference Implementation) |
+| Reference Implementation | Partial: types and parsers in [`agentproto/ts` `packages/reach`](https://github.com/agentproto/ts/tree/main/packages/reach) (see Reference Implementation) |
 
 ## Abstract
 
@@ -210,7 +210,6 @@ interface, per instance:
 interface ConverseCapabilities {
   inbound: boolean   // delivers inbound messages from humans
   threads: boolean   // distinguishes threads inside a conversation
-  mentions: boolean  // tells whether a message addressed the agent
   author: boolean    // gives a stable author.id (false: author.id is the conversation id)
 }
 ```
@@ -218,6 +217,7 @@ interface ConverseCapabilities {
 - A host MUST NOT route a reply through an instance with
   `inbound: false` on the strength of an origin it did not produce.
 - When `author` is `false`, `author.verifiedBy` MUST be `none`.
+- When `threads` is `false`, `conversation.kind` MUST NOT be `thread`.
 
 An adapter may implement both interfaces; the two declarations are
 independent.
@@ -240,8 +240,8 @@ A conformant host:
 3. records a refusal as a receipt and does not reroute;
 4. makes its trust decision from the origin, not from the text.
 
-A strict parser and a conformance suite for these rules ship with the
-reference implementation.
+The reference implementation ships a strict parser for these shapes; a
+conformance suite for these rules does not exist yet.
 
 ## Rationale
 
@@ -290,16 +290,30 @@ bug from becoming a privilege.
 
 ## Reference Implementation
 
-A reference implementation follows in
-[`agentproto/ts`](https://github.com/agentproto/ts), in a separate pull
-request, and is not part of this proposal's PR. It is planned as:
+Partial, in [`agentproto/ts`](https://github.com/agentproto/ts).
 
-- types, a strict parser and a conformance suite in `packages/reach`;
-- an adapter implementing inbound listening for one messaging surface;
-- migration of the runtime's inbound router from `[name · surface]`
+What exists, in `packages/reach` (exported by the package):
+
+- the types (`converse-types.ts`) and the normalized refusal reasons,
+  with `converseRefusal`;
+- strict parsers (`parseConverseOrigin`, `parseConverseInbound`,
+  `parseConverseReply`, `parseConverseCapabilities`), and
+  `converseAudienceOf`, `converseOriginMatches` and
+  `checkConverseInboundAgainstCapabilities` (`converse.ts`).
+
+What is missing:
+
+- a conformance suite for CONVERSE (the package's suite covers
+  AIP-80 only);
+- an adapter that listens for inbound messages on a messaging surface;
+- the migration of the runtime's inbound router from `[name · surface]`
   text attribution to the structured origin.
 
-Until it lands this AIP stays Draft.
+One difference with this text: the package's `ConverseCapabilities`
+still declares a `mentions` capability, which this AIP does not define
+because no inbound message carries the corresponding field.
+
+This AIP stays Draft until the missing parts land.
 
 ## Security Considerations
 
